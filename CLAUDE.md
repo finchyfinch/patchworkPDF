@@ -6,7 +6,10 @@ copy — keep it updated when project-wide facts change.
 
 ## Versioning workflow (no git)
 
-- There is **no git repository**. Each release is a full folder copy:
+- The current version folder is a git repo pushed to
+  `github.com/finchyfinch/patchworkPDF` (`main`). CI (`.github/workflows/build.yml`)
+  builds on every push to `main`; only a `v*` tag makes a release, so commit
+  unreleased work without tagging. Each release is still also a full folder copy:
   `C:\workspace\patchworkPDF\Source\patchworkPDF_source_v<X.YY>\`, with older
   versions moved to `Source\Old\`.
 - Folders named `... - Copy` are throwaway backups taken before a change
@@ -25,8 +28,9 @@ copy — keep it updated when project-wide facts change.
   previous release's paragraphs and check the parser reads the new entry.
 - **Add the release's key changes to the What's New popup**
   (`#whats-new-modal` in `viewer.html`), every string in all five `locales\`
-  files. Keep the previous release's note below the new one for users who skip
-  a version.
+  files. **Show ONLY the latest release** (owner's call, v3.6): replace the
+  previous release's items and remove their keys from every locale — do not
+  stack older notes underneath. The full history lives in the changelog.
 - The Flatpak metainfo needs a `<release>` for the new version too, or
   `build_flatpak.sh` refuses to build.
 
@@ -179,6 +183,13 @@ copy — keep it updated when project-wide facts change.
   dir), handed to the page as `window.PW_PREFS` at the top of `<head>`, before
   `i18n.js` runs. Guarded by `tests/test_ui_prefs.py` and
   `tests/js/theme_persist.test.mjs`.
+- **Splitting a document with pypdf must go through `_cache_named_destinations`.**
+  `PdfWriter.add_page` resolves every named-destination link through
+  `reader.named_destinations`, which re-walks the whole /Dests name tree each
+  time: O(links x destinations). A 180-page manual (432 internal links, 8,797
+  named destinations) took 41 s to open in 3.5 — 2.6 s with the cache. Any new
+  loop that `add_page`s pages from a multi-page reader needs it (the four in
+  `pdf_core` have it). Guarded by `tests/test_named_dest_cache.py`.
 - **Office conversion is single-instance.** Word/Excel COM hands every thread the
   SAME `Application` object, so two concurrent conversions kill each other and
   report "no compatible office application". `pdf_core._OFFICE_LOCK` serialises
@@ -703,6 +714,17 @@ object. See `docs/EDITOR_VIEWER_MERGE_PLAN.md` for the whole programme.
   raster shows it too). `_ocr_source_for` also ignores a stash whose page SIZE
   differs from the current page (a later crop). Guarded by
   `tests/test_viewer_mixed_scan.py`.
+- **A page's origin is not always its lower-left corner** (v3.6). Revit and
+  AutoCAD write MediaBox `[-W/2 -H/2 W/2 H/2]`. Three places assumed
+  `0..W x 0..H` and broke together on a field drawing: `extract_page_elements`'
+  `in_bounds` dropped 609 of 916 words (the whole title block); both OCR
+  converters (`ocr_extract_text_items`, `ocr_page_words`) mapped pixels into a
+  (0,0)-based MediaBox-sized frame, putting every OCR word half a page off;
+  `apply_edits` sampled the cover colour from the wrong pixels (a grey box).
+  All three now go through `ocr_utils.rendered_box` — the box pdfium renders
+  (CropBox clipped to MediaBox), in absolute user space. Any new
+  pixel↔PDF conversion must use it too. Guarded by
+  `tests/test_centred_origin.py`.
 - **Runs are in ABSOLUTE user space, the overlay is the display frame.** On a
   cropped page they differ by the CropBox origin; `/api/viewer/page_elements`
   returns `page_left`/`page_top` and `_etBoxPx` / `_etOff` apply them. The

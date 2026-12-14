@@ -1819,61 +1819,13 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 <div id="whats-new-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:10003;align-items:center;justify-content:center">
   <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:24px 24px 18px;max-width:520px;width:92%;box-shadow:0 24px 64px rgba(0,0,0,.5);max-height:82vh;overflow-y:auto">
     <div style="font-size:16px;font-weight:600;margin-bottom:4px;color:var(--text)" data-i18n="whats_new.title">What's new in this version</div>
-    <div style="font-size:12px;color:var(--text-dim);margin-bottom:14px" data-i18n="whats_new.subtitle">Version 3.5 adds pen, polygon, review stamps, callouts and text markup, fixes printing with more than one document open, and keeps the page in view when you open a side panel.</div>
+    <div style="font-size:12px;color:var(--text-dim);margin-bottom:14px" data-i18n="whats_new.subtitle">Version 3.6 opens large linked documents much faster, and fixes editing text on drawings from Revit, AutoCAD and other CAD programs.</div>
 
     <div style="font-size:13px;color:var(--text);line-height:1.65">
       <ul style="margin:0 0 14px 18px;padding:0">
-        <li data-i18n="whats_new.v35_item_text_markup">Select text and a small toolbar offers Highlight, Underline, Strikethrough and Squiggly underline — line by line, like a real highlighter. Click a mark later to change its colour or kind, or press Delete to remove it.</li>
-        <li data-i18n="whats_new.v35_item_callout">New Callout tool: a text box with an arrow pointing at something. Press where it should point and drag to where the text goes. Click it later to move the box, drag the arrow tip, or edit the text.</li>
-        <li data-i18n="whats_new.v35_item_stamp">New Stamp tool: APPROVED, REJECTED, REVIEWED, FOR CONSTRUCTION and more, or your own text — with your name and the date. Click the page to stamp, or drag to size it.</li>
-        <li data-i18n="whats_new.v35_item_shapes">New Pen (with a see-through Highlighter) and Polygon tools. Line now has a choice of end for each end — open or closed arrow, circle, square or slash — replacing Arrow and Dbl Arrow, and Cloud is a Style you can give a rectangle or any polygon.</li>
-        <li data-i18n="whats_new.v35_item_print_tab">Ctrl+P now prints the document you are looking at. After opening a second PDF from File Explorer, it used to swap that tab back to the first document.</li>
-        <li data-i18n="whats_new.v35_item_panel_fit">Opening or closing the Tools panel (or the page list) now resizes the page to fit, so you no longer have to scroll sideways to reach its right-hand side. A zoom you set yourself is kept whenever the page still fits.</li>
-        <li data-i18n="whats_new.v35_item_macos">Mac: the app now opens after you download it. It used to be reported as “damaged” and could not be opened. The first time, macOS may say it cannot verify the developer: choose Open Anyway in System Settings › Privacy & Security. The licence text now loads, and the first start follows your Mac’s language.</li>
+        <li data-i18n="whats_new.v36_item_open_speed">Opening files: manuals and other long documents with many internal links (a linked table of contents or index) open many times faster — a 180-page manual took over 40 seconds and now opens in a few.</li>
+        <li data-i18n="whats_new.v36_item_cad_origin">Edit text: on drawings exported from Revit, AutoCAD and other CAD programs, much of the text — often the whole title block, revision included — could not be edited. All of it can now, and words read from images (OCR) now line up with the page.</li>
       </ul>
-      <!-- The 3.4 note stays, for anyone skipping straight from 3.3. -->
-      <div style="font-size:12px;font-weight:600;color:var(--text-dim);margin:0 0 6px" data-i18n="whats_new.v34_heading">From version 3.4: smoother printing, text editing and page navigation.</div>
-      <ul style="margin:0 0 14px 18px;padding:0">
-        <li data-i18n="whats_new.v34_item_print">Print: click in the page-range box and Custom is selected for you, ready to type the pages you want.</li>
-        <li data-i18n="whats_new.v34_item_ctrlp">Ctrl+P now reliably opens Print — including straight after the Open or Save dialog, or after printing.</li>
-        <li data-i18n="whats_new.v34_item_edittext">Edit text: a scanned page is read as soon as you choose the tool, with a progress bar, so your first click on a word works straight away.</li>
-        <li data-i18n="whats_new.v34_item_ocrspeed">Edit text reads scanned pages faster (OCR), with exactly the same results — most noticeable on slower PCs.</li>
-        <li data-i18n="whats_new.v34_item_thumbs">Clicking a thumbnail far from the current page now goes to that page, not the one before it.</li>
-        <li data-i18n="whats_new.v34_item_drag">Thumbnails in the page list can no longer be dragged by mistake. To reorder pages, use Layout.</li>
-        <li data-i18n="whats_new.v34_item_selected">Edit text: the selected words now have their own line in the Tools panel instead of overlapping the label.</li>
-        <li data-i18n="whats_new.v34_item_docfont">Edit text keeps the document's own font and weight, and lines edited words up exactly — including on rotated drawings.</li>
-        <li data-i18n="whats_new.v34_item_fontctl">Edit text panel: see and change the selected word's font, size, bold and italic.</li>
-        <li data-i18n="whats_new.v34_item_livestyle">Edit text: font, bold, italic, size and colour now change the selected word straight away — also while you are typing.</li>
-        <li data-i18n="whats_new.v34_item_readimages">Edit text: 'Read text in images' lets you edit words inside pictures on a page, such as screenshots and logos. The page's own text is kept as it is.</li>
-        <li data-i18n="whats_new.v34_item_ocrfont">Edits to scanned text and text in images now match the original font, weight, size and line much more closely.</li>
-        <li data-i18n="whats_new.v34_item_layoutctx">Layout: right-click a page to open the viewer at that page, or to split the document from there into a new tab.</li>
-      </ul>
-      <!-- The 3.3 note stays, for anyone skipping straight from 3.2. -->
-      <div style="font-size:12px;font-weight:600;color:var(--text-dim);margin:0 0 6px" data-i18n="whats_new.v33_heading">From version 3.3: it opens faster and uses less memory.</div>
-      <ul style="margin:0 0 14px 18px;padding:0">
-        <li data-i18n="whats_new.v33_item_speed">Faster start-up, especially when you double-click a PDF to open it.</li>
-        <li data-i18n="whats_new.v33_item_memory">Uses much less memory: up to around 700 MB less on PCs with many processor cores.</li>
-        <li data-i18n="whats_new.v33_item_size">A smaller download: unused components have been removed.</li>
-        <li data-i18n="whats_new.v33_item_theme">Light or dark mode and your language are now remembered every time you start the app.</li>
-        <li data-i18n="whats_new.v33_item_relaunch">Opening a PDF just after closing the app no longer says it is already running.</li>
-        <li data-i18n="whats_new.v33_item_linux">Linux: Export to Word works again.</li>
-      </ul>
-      <!-- The 3.2 note stays, for anyone skipping straight from 3.1 or earlier. -->
-      <div style="font-size:12px;font-weight:600;color:var(--text-dim);margin:0 0 6px" data-i18n="whats_new.v32_heading">From version 3.2: the Tools panel on the right has been reorganised.</div>
-      <p style="margin:0 0 6px" data-i18n="whats_new.body_1">
-        Its tools are now on three tabs, by what they do to your document:
-      </p>
-      <ul style="margin:0 0 12px 18px;padding:0">
-        <li data-i18n="whats_new.item_comment">Comment — sticky notes, text, highlights and shapes that sit on top of the page. Everything you add is listed under the tools.</li>
-        <li data-i18n="whats_new.item_edit">Edit — change the document itself: edit its text, add text or an image, redact, watermark and crop.</li>
-        <li data-i18n="whats_new.item_sign">Fill &amp; Sign — add form fields and sign.</li>
-      </ul>
-      <p style="margin:0 0 12px" data-i18n="whats_new.body_3">
-        The comments list shows who added each item and when. You can reply, set a status such as Accepted or Rejected, and filter by type, author or status. Put your name at the top of the Comment tab.
-      </p>
-      <p style="margin:0 0 12px" data-i18n="whats_new.body_2">
-        Coming from a version before 3.1? There is no separate Editor any more: its tools are on the Edit tab, changes apply straight away, and Ctrl+Z undoes them.
-      </p>
       <p style="margin:0;color:var(--text-dim)" data-i18n="whats_new.body_4">
         You can read this again at any time from About.
       </p>

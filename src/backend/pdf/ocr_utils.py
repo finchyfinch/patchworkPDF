@@ -927,6 +927,32 @@ def ocr_lang_config():
     return result[:2]
 
 
+def rendered_box(pypdf_page):
+    """(left, bottom, width, height) of the box pdfium RENDERS, in user space.
+
+    OCR word boxes are pixels of that render, so turning them into PDF
+    coordinates needs this box — not the MediaBox size from (0, 0).  pdfium
+    renders the CropBox (clipped to the MediaBox), and everything else that
+    carries a position (charboxes, annotation /Rects) is in ABSOLUTE user
+    space, so the box's lower-left corner has to be added back.
+
+    Usually (0, 0, MediaBox size), which is why the shortcut held for so long.
+    It breaks on a cropped page and on a page whose origin is not in a corner:
+    Revit/AutoCAD sheets are written with MediaBox [-W/2 -H/2 W/2 H/2], and
+    every OCR word on one landed half a page up and to the right of its text.
+    """
+    mb = pypdf_page.mediabox
+    cb = pypdf_page.cropbox
+    left   = max(float(cb.left),   float(mb.left))
+    bottom = max(float(cb.bottom), float(mb.bottom))
+    right  = min(float(cb.right),  float(mb.right))
+    top    = min(float(cb.top),    float(mb.top))
+    if right <= left or top <= bottom:          # degenerate CropBox: pdfium
+        left, bottom = float(mb.left), float(mb.bottom)   # falls back to the
+        right, top = float(mb.right), float(mb.top)       # MediaBox
+    return left, bottom, right - left, top - bottom
+
+
 def ocr_page_words(pdf_bytes, scale=None, progress_cb=None):
     """Run Tesseract on page 0 of *pdf_bytes*.
 
@@ -957,21 +983,26 @@ def ocr_page_words(pdf_bytes, scale=None, progress_cb=None):
         _rotate = 0
         _raw_W  = page.get_width()
         _raw_H  = page.get_height()
+        _mb_W, _mb_H = _raw_W, _raw_H
+        _off_x = _off_y = 0.0
         if _pypdf_local is not None:
             try:
                 reader   = _pypdf_local.PdfReader(io.BytesIO(pdf_bytes))
                 pypdf_pg = reader.pages[0]
                 _rotate  = int(pypdf_pg.get('/Rotate', 0)) % 360
                 mb       = pypdf_pg.mediabox
-                _raw_W   = float(mb.width)
-                _raw_H   = float(mb.height)
+                _mb_W    = float(mb.width)
+                _mb_H    = float(mb.height)
+                # The pixels are the RENDERED box; map them back into absolute
+                # user space (see rendered_box).
+                _off_x, _off_y, _raw_W, _raw_H = rendered_box(pypdf_pg)
             except Exception:
                 pass
 
         # Auto-pick a ~300 DPI render scale when the caller didn't force one.
-        # _raw_W/_raw_H are unrotated dims; total pixel area is rotation-agnostic.
+        # Unrotated MediaBox dims; total pixel area is rotation-agnostic.
         if scale is None:
-            scale = _auto_ocr_scale(_raw_W, _raw_H)
+            scale = _auto_ocr_scale(_mb_W, _mb_H)
 
         # ── Render page to PIL image ──────────────────────────────────────────
         report_ocr_progress(progress_cb, OCR_STAGE_RENDER)
@@ -1065,6 +1096,10 @@ def ocr_page_words(pdf_bytes, scale=None, progress_cb=None):
                 x2 = (px + pw) / scale
                 y1 = _raw_H - (py + ph) / scale
                 y2 = _raw_H - py / scale
+            x1 += _off_x
+            y1 += _off_y
+            x2 += _off_x
+            y2 += _off_y
             return round(x1, 3), round(y1, 3), round(x2 - x1, 3), round(y2 - y1, 3)
 
         result = []

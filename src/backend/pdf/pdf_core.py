@@ -339,10 +339,41 @@ MANUAL_CONVERT_MSG = (
 )
 
 
+def _cache_named_destinations(reader):
+    """Make `reader.named_destinations` parse the name tree once, not per link.
+
+    pypdf's `PdfWriter.add_page` resolves every named-destination link on the
+    page through `source_reader.named_destinations`, a property that re-walks
+    the document's whole /Dests name tree on each access. Splitting a document
+    page by page therefore costs (internal links) x (named destinations): a
+    180-page manual with 432 internal links and 8,797 named destinations took
+    ~40 s to open, nearly all of it here; with this cache, ~1 s, with
+    byte-identical page output. A reader's name tree never changes, so caching
+    the full walk is safe. Only the full-tree call (no arguments) is cached;
+    pypdf's recursive calls for sub-trees pass through. Returns the reader.
+    """
+    orig = getattr(reader, '_get_named_destinations', None)
+    if orig is None or getattr(orig, '_pw_cached', False):
+        return reader
+    memo = {}
+
+    def cached(*args, **kwargs):
+        if args or kwargs:
+            return orig(*args, **kwargs)
+        if 'all' not in memo:
+            memo['all'] = orig()
+        return memo['all']
+
+    cached._pw_cached = True
+    reader._get_named_destinations = cached
+    return reader
+
+
 def _get_decrypted_pdf_bytes(reader):
     """Write all pages from an already-decrypted PdfReader into fresh, unencrypted bytes.
     Used after reader.decrypt() so downstream code (pypdfium2, form_utils) can
     work with the plain PDF without needing a password."""
+    _cache_named_destinations(reader)
     w = pypdf.PdfWriter()
     for page in reader.pages:
         w.add_page(page)
@@ -776,6 +807,7 @@ def _preload_file(file_path, session_id, password=''):
 
         n_pages  = len(reader.pages)
         session  = sessions[session_id]
+        _cache_named_destinations(reader)   # else the per-page split below is O(links x dests)
 
         # Extract form fields from the full PDF before splitting into pages
         page_form_fields = _form_utils.extract_all_form_fields(pdf_bytes)
@@ -883,6 +915,7 @@ def _ingest_document(session, src_path, safe_name, password='', progress_id=None
         pdf_bytes = _get_decrypted_pdf_bytes(reader)
         reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))  # re-open from clean bytes
 
+    _cache_named_destinations(reader)   # else the per-page split below is O(links x dests)
     num_pages = len(reader.pages)
     upload_form_fields = _form_utils.extract_all_form_fields(pdf_bytes)
     _store_metadata(session, reader)
@@ -1831,6 +1864,7 @@ def register_core_routes(app, sessions, inject_token=None):
                 return jsonify({'error': 'Incorrect password', 'error_key': 'err.incorrect_password'}), 400
             reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
             reader.decrypt(password)
+        _cache_named_destinations(reader)   # else the per-page split below is O(links x dests)
 
         if session_id not in sessions:
             sessions[session_id] = {'pages': [], 'first_file_path': tmp_path}

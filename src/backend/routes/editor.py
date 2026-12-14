@@ -830,9 +830,11 @@ def ocr_extract_text_items(pdf_bytes, scale=None, progress_cb=None):
     _pypdf_reader = _pypdf.PdfReader(io.BytesIO(pdf_bytes))
     _pypdf_page   = _pypdf_reader.pages[0]
     _rotate       = int(_pypdf_page.get('/Rotate', 0)) % 360
-    _mb    = _pypdf_page.mediabox
-    _raw_W = float(_mb.width)
-    _raw_H = float(_mb.height)
+    # The pixels are the RENDERED box, which is not always (0, 0)-based: a
+    # cropped page, or a Revit sheet with its origin in the middle.  Words are
+    # mapped into that box, then shifted into absolute user space so they share
+    # a frame with native runs (see ocr_utils.rendered_box).
+    _off_x, _off_y, _raw_W, _raw_H = _ocr_utils.rendered_box(_pypdf_page)
 
     _ocr_utils.report_ocr_progress(progress_cb, _ocr_utils.OCR_STAGE_RENDER)
     with _NATIVE_LOCK:
@@ -967,7 +969,7 @@ def ocr_extract_text_items(pdf_bytes, scale=None, progress_cb=None):
             x2 = (px + pw) / scale
             y2 = _raw_H - py / scale
             y1 = _raw_H - (py + ph) / scale
-        return x1, y1, x2, y2
+        return x1 + _off_x, y1 + _off_y, x2 + _off_x, y2 + _off_y
 
     # ── Build items, one per line group ──────────────────────────────────────
     items   = []
@@ -1515,8 +1517,20 @@ def extract_page_elements(pdf_bytes, allow_ocr_fallback=True, progress_cb=None):
         # native to extract on a truly image-only page.
         return page_w, page_h, page_top, page_bottom, [], []
 
+    # Charboxes and `re` rects are in ABSOLUTE user space, so the bounds have to
+    # be the rendered box's own, not 0..pw x 0..ph.  Those differ whenever the
+    # page's origin is not its lower-left corner: a Revit/AutoCAD sheet with
+    # MediaBox [-W/2 -H/2 W/2 H/2] lost every word left of or below roughly
+    # the middle (916 words → 307; the revision box was all gone), and a
+    # quarter-turned page compared raw coords against swapped display dims.
+    try:
+        _bx, _by, _bw, _bh = _ocr_utils.rendered_box(pypdf_page)
+    except Exception:
+        _bx, _by, _bw, _bh = 0.0, 0.0, pw, ph
+
     def in_bounds(x, y):
-        return -MARGIN <= x <= pw + MARGIN and -MARGIN <= y <= ph + MARGIN
+        return (_bx - MARGIN <= x <= _bx + _bw + MARGIN
+                and _by - MARGIN <= y <= _by + _bh + MARGIN)
 
     # ── Authoritative colour source via pdfium's page-object API ──────────────
     # Handles all colour spaces (rg/g/k + scn/sc over DeviceRGB/ICCBased/CMYK).
@@ -3203,12 +3217,22 @@ def apply_edits(pdf_bytes, edits, page_w, page_h, img_counter=0, covered_text_bb
     except Exception:
         pass
 
-    # OCR coordinates are ALWAYS in standard PDF space (y=0 at bottom)
-    # because ocr_extract_text_items converts pixel coords to standard PDF space.
-    # Native text coords also arrive in standard space after CTM correction.
-    # So always use standard conversion: img_y = (page_h - pdf_y) * scale.
+    # OCR and native text coordinates both arrive in ABSOLUTE user space
+    # (y=0 at the bottom of the coordinate system, not of the page).  The
+    # render starts at the rendered box's corner, which is (0, 0) on most pages
+    # but not on a cropped page or a Revit sheet (MediaBox [-W/2 -H/2 W/2 H/2]),
+    # where sampling without the offset read pixels half a page away and could
+    # paint the cover rectangle in whatever drawing was there.
+    try:
+        _bg_off_x, _bg_off_y, _, _ = _ocr_utils.rendered_box(_ae_page)
+    except Exception:
+        _bg_off_x = _bg_off_y = 0.0
+
+    def _pdf_x_to_img_x(pdf_x):
+        return int((pdf_x - _bg_off_x) * _bg_scale)
+
     def _pdf_y_to_img_y(pdf_y):
-        return int((page_h - pdf_y) * _bg_scale)  # standard: y=0 at bottom
+        return int((page_h - (pdf_y - _bg_off_y)) * _bg_scale)
 
     def _sample_bg_and_fg(x1, y1, x2, y2):
         """
@@ -3220,7 +3244,7 @@ def apply_edits(pdf_bytes, edits, page_w, page_h, img_counter=0, covered_text_bb
             return (1.0, 1.0, 1.0), (0.0, 0.0, 0.0)
 
         iw, ih = _bg_img.size
-        ix1, ix2 = int(x1 * _bg_scale), int(x2 * _bg_scale)
+        ix1, ix2 = _pdf_x_to_img_x(x1), _pdf_x_to_img_x(x2)
         iy1, iy2 = _pdf_y_to_img_y(y1), _pdf_y_to_img_y(y2)
         itop, ibot = min(iy1, iy2), max(iy1, iy2)
         ileft, iright = min(ix1, ix2), max(ix1, ix2)
@@ -3736,10 +3760,10 @@ def apply_edits(pdf_bytes, edits, page_w, page_h, img_counter=0, covered_text_bb
         _img_W, _img_H = (_bg_img.size if _bg_img else (1, 1))
 
         # Convert image bbox to pixel coords (y-flipped: pdf y=0 at bottom)
-        _px1 = int(ix * _sc)
-        _px2 = int((ix + iw) * _sc)
-        _py2 = int((page_h - iy) * _sc)          # top of image in pixel space
-        _py1 = int((page_h - (iy + ih)) * _sc)   # bottom of image in pixel space
+        _px1 = _pdf_x_to_img_x(ix)
+        _px2 = _pdf_x_to_img_x(ix + iw)
+        _py2 = _pdf_y_to_img_y(iy)               # top of image in pixel space
+        _py1 = _pdf_y_to_img_y(iy + ih)          # bottom of image in pixel space
         _px1, _px2 = min(_px1, _px2), max(_px1, _px2)
         _py1, _py2 = min(_py1, _py2), max(_py1, _py2)
 
