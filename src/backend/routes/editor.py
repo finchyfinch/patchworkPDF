@@ -78,6 +78,10 @@ def _heavy_init():
 
         import numpy as _np;         np      = _np
         import pypdfium2 as _pdfium; pdfium  = _pdfium
+        # close() can race the garbage collector over a freed page; guard it
+        # once for every pdfium document in the app (pdf/pdfium_safety.py).
+        from pdf import pdfium_safety as _pdfium_safety
+        _pdfium_safety.install()
         from PIL import Image as _PI; PILImage = _PI       # noqa: E702
 
         _ocr_utils.init_ocr()

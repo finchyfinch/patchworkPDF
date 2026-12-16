@@ -169,6 +169,14 @@ copy — keep it updated when project-wide facts change.
   is not ours to lock. After start-up every pdfium/pikepdf call holds
   `_NATIVE_LOCK` (an RLock), `pdf_core`'s thumbnail/preload paths included.
   Guarded by `tests/test_launch_document_native_safety.py`.
+- **pypdfium2's `close()` can race the garbage collector** ("Set changed size
+  during iteration"): it walks the document's set of child weakrefs, and a
+  throwaway page (`doc[0].get_width()`) freed by the collector mid-walk
+  shrinks it. Rare; it failed the macOS arm64 CI once (v3.6).
+  `pdf/pdfium_safety.install()` (called by the heavy-deps loader) wraps every
+  close with the collector paused and a retry — the walk closes nothing, so a
+  repeat is safe. Guarded by `tests/test_pdfium_close_race.py`, which
+  reproduces the race without the guard.
 - **A closing instance still holds the single-instance lock for seconds**
   (WebView2 tear-down + the clean-exit purge; far longer on a slow laptop). Once
   the last window closes the app is `_APP_CLOSING`: `/api/ping` reports it and
