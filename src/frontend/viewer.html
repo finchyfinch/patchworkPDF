@@ -98,7 +98,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 <div id="panel-viewer" class="app-panel" style="display:flex">
 <header>
   <div class="header-left">
-    <div class="logo-small">Patchwork<span>PDF</span> &mdash; <span data-i18n="viewer.header.role">Viewer</span></div>
+    <div class="logo-small"><span class="logo-name">Patchwork <span class="logo-accent">PDF</span></span><span class="logo-sep">&ndash;</span><span class="logo-role" data-i18n="viewer.header.role">Viewer</span></div>
   </div>
   <div class="header-right">
     <button class="btn btn-ghost" onclick="viewerSaveToFile()" title="Save PDF" data-i18n="viewer.header.save" data-i18n-attr="title:viewer.header.save_tip">
@@ -1195,7 +1195,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 <div id="sticky-top">
 <header>
   <div class="header-left">
-    <div class="logo-small" data-i18n="sticky_top.layout">Patchwork<span>PDF</span> &mdash; Layout</div>
+    <div class="logo-small"><span class="logo-name">Patchwork <span class="logo-accent">PDF</span></span><span class="logo-sep">&ndash;</span><span class="logo-role" data-i18n="sticky_top.layout">Layout</span></div>
   </div>
   <div class="header-actions">
     <button class="btn btn-ghost" id="save-btn" onclick="saveDocument()" disabled title="Save the selected pages (all pages by default)" data-i18n="save_btn.save" data-i18n-attr="title:save_btn.save_the_selected_pages_tip">
@@ -1769,7 +1769,70 @@ window.addEventListener('load', function () { bootMark('window load event'); });
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/></svg>
         Shortcuts
       </button>
+      <button class="btn btn-ghost" onclick="closeAbout();openDiagnostics()" title="Memory, performance and the log, for troubleshooting" data-i18n="about_modal.diagnostics" data-i18n-attr="title:about_modal.diagnostics_tip">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        Diagnostics
+      </button>
       <button class="btn btn-accent" onclick="closeAbout()" data-i18n="about_modal.close">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- Diagnostics (About > Diagnostics, v3.6) — live memory / performance figures
+     and the log, for troubleshooting.  Polls only while open (diagnostics.js). -->
+<div id="diag-modal" onclick="if(event.target===this)closeDiagnostics()">
+  <div class="diag-box" role="dialog" aria-modal="true" aria-labelledby="diag-title">
+    <div class="diag-head">
+      <div>
+        <div class="diag-title" id="diag-title" data-i18n="diag.title">Diagnostics</div>
+        <div class="diag-sub" data-i18n="diag.subtitle">Live details about this session, for troubleshooting. Nothing leaves your computer unless you save a support bundle and send it.</div>
+      </div>
+      <div class="diag-actions">
+        <button class="btn btn-ghost" onclick="diagCopy()" title="Copy these details as text, to paste into a bug report" data-i18n="diag.copy" data-i18n-attr="title:diag.copy_tip">Copy details</button>
+        <button class="btn btn-ghost" onclick="diagSaveBundle()" title="Save the log files and system details as a .zip — no documents. Log lines include file names." data-i18n="diag.bundle" data-i18n-attr="title:diag.bundle_tip">Save support bundle</button>
+        <button class="btn btn-accent" onclick="closeDiagnostics()" data-i18n="about_modal.close">Close</button>
+      </div>
+    </div>
+    <div class="diag-body">
+      <div class="diag-grid">
+        <section class="diag-card">
+          <div class="diag-h">
+            <span data-i18n="diag.memory">Memory</span>
+            <button class="diag-mini" onclick="diagFreeMemory()" title="Ask Python to release memory it no longer uses" data-i18n="diag.free_memory" data-i18n-attr="title:diag.free_memory_tip">Free memory</button>
+          </div>
+          <div id="diag-memory" class="diag-kv"></div>
+        </section>
+        <section class="diag-card">
+          <div class="diag-h"><span data-i18n="diag.performance">Performance</span></div>
+          <div id="diag-perf" class="diag-kv"></div>
+        </section>
+        <section class="diag-card diag-wide">
+          <div class="diag-h"><span data-i18n="diag.documents">Open documents</span></div>
+          <div class="diag-note" data-i18n="diag.documents_note">Memory the app holds for each document. Tabs share one process, so this is the document's own data, not everything it costs.</div>
+          <div id="diag-docs"></div>
+        </section>
+        <section class="diag-card diag-wide">
+          <div class="diag-h"><span data-i18n="diag.environment">Environment</span></div>
+          <div id="diag-env" class="diag-kv diag-kv-2"></div>
+        </section>
+      </div>
+      <section class="diag-card diag-log-card">
+        <div class="diag-h">
+          <span data-i18n="diag.log">Log</span>
+          <div class="diag-log-tools">
+            <select id="diag-log-level" onchange="diagLogFilterChanged()" aria-label="Show" data-i18n-attr="aria-label:diag.log_show_aria">
+              <option value="all" data-i18n="diag.log_level_all">All levels</option>
+              <option value="warn" data-i18n="diag.log_level_warn">Warnings and errors</option>
+              <option value="error" data-i18n="diag.log_level_error">Errors only</option>
+            </select>
+            <input id="diag-log-search" type="search" placeholder="Filter…" oninput="diagLogFilterChanged()" data-i18n-attr="placeholder:diag.log_filter;aria-label:diag.log_filter">
+            <label class="diag-check" title="Keep the newest lines in view" data-i18n-attr="title:diag.log_follow_tip"><input type="checkbox" id="diag-log-follow" checked onchange="diagFollowChanged()"> <span data-i18n="diag.log_follow">Follow</span></label>
+            <label class="diag-check" title="Write extra detail (DEBUG) to the log until the app is closed" data-i18n-attr="title:diag.log_debug_tip"><input type="checkbox" id="diag-log-debug" onchange="diagDebugChanged()"> <span data-i18n="diag.log_debug">Detailed logging</span></label>
+            <button class="diag-mini" onclick="diagOpenLogFolder()" data-i18n="diag.open_log_folder">Open log folder</button>
+          </div>
+        </div>
+        <div id="diag-log" class="diag-log" tabindex="0" onscroll="diagLogScrolled()"></div>
+      </section>
     </div>
   </div>
 </div>
@@ -1825,6 +1888,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
       <ul style="margin:0 0 14px 18px;padding:0">
         <li data-i18n="whats_new.v36_item_open_speed">Opening files: manuals and other long documents with many internal links (a linked table of contents or index) open many times faster — a 180-page manual took over 40 seconds and now opens in a few.</li>
         <li data-i18n="whats_new.v36_item_cad_origin">Edit text: on drawings exported from Revit, AutoCAD and other CAD programs, much of the text — often the whole title block, revision included — could not be edited. All of it can now, and words read from images (OCR) now line up with the page.</li>
+        <li data-i18n="whats_new.v36_item_diagnostics">Troubleshooting: About › Diagnostics shows memory use, how long pages wait to render, system details and a live view of the log, and can save a support bundle to send with a bug report.</li>
       </ul>
       <p style="margin:0;color:var(--text-dim)" data-i18n="whats_new.body_4">
         You can read this again at any time from About.
@@ -1881,6 +1945,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 <script src="/shared.js"></script>
 <script src="/layout.js"></script>
 <script src="/viewer-panel.js"></script>
+<script src="/diagnostics.js"></script>
 
 </body>
 </html>

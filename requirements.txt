@@ -58,6 +58,9 @@ numpy==2.5.0
 # PDF generation (text/CSV → PDF conversion, compress)
 reportlab==5.0.0
 
+# Process memory / threads for About > Diagnostics (the window degrades without it)
+psutil==7.2.2
+
 # Office document export (Word, Excel)
 python-docx==1.2.0
 openpyxl==3.1.5

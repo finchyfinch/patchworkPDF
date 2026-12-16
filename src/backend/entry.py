@@ -509,6 +509,29 @@ class WindowApi:
             _log(f"pick_save_path failed: {e}")
             return None
 
+    def pick_bundle_path(self, default_name='PatchworkPDF-support.zip'):
+        """Native Save dialog for the Diagnostics support bundle (.zip)."""
+        if not self._w:
+            return None
+        try:
+            import webview
+            res = self._w.create_file_dialog(
+                webview.SAVE_DIALOG,
+                directory=LAST_DIR[0] or os.path.expanduser('~'),
+                save_filename=default_name,
+                file_types=(_pt('filetype.zip_file', 'Zip archive') + ' (*.zip)',),
+            )
+            self._restore_web_focus()
+            if not res:
+                return None
+            if isinstance(res, (list, tuple)):
+                res = res[0]
+            return res or None
+        except Exception as e:
+            self._restore_web_focus()
+            _log(f"pick_bundle_path failed: {e}")
+            return None
+
     def note_active(self):
         """Called by this window's JS when it gains focus, so the backend knows
         which window to route second-instance "open in new tab" requests into."""
@@ -1606,6 +1629,13 @@ def viewer_panel_js():
         return send_file(path, mimetype='application/javascript')
     return '', 404
 
+@app.route('/diagnostics.js')
+def diagnostics_js():
+    path = os.path.join(FRONTEND_JS_DIR, 'diagnostics.js')
+    if os.path.isfile(path):
+        return send_file(path, mimetype='application/javascript')
+    return '', 404
+
 @app.route('/i18n.js')
 def i18n_js():
     path = os.path.join(FRONTEND_JS_DIR, 'i18n.js')
@@ -2152,6 +2182,9 @@ register_core_routes(app, sessions, _inject_token)
 register_layout_routes(app, sessions, _inject_token)
 register_editor_routes(app, sessions, _inject_token)
 register_viewer_routes(app, sessions, _inject_token)
+from services.diagnostics import register_diagnostics_routes
+# APP_DIR is assigned further down, so it is handed over as a callable.
+register_diagnostics_routes(app, sessions, lambda: APP_DIR, lambda: _app_version())
 _recovery.start()          # background working-bytes snapshotter
 _boot.mark('flask routes registered')
 

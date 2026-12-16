@@ -12,6 +12,9 @@ import sys
 import logging
 import logging.handlers
 
+# Resolved path of logfile.log once setup_logging() has run (Diagnostics reads it).
+LOG_PATH = None
+
 
 def setup_logging():
     """Configure the root logger with a rotating file handler.
@@ -37,6 +40,8 @@ def setup_logging():
         root_dir = src_dir
 
     log_path = os.path.join(root_dir, 'logfile.log')
+    global LOG_PATH
+    LOG_PATH = log_path
 
     handler = logging.handlers.RotatingFileHandler(
         log_path,

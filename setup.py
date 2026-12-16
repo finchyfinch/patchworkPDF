@@ -65,6 +65,7 @@ for asset in ["src/frontend/viewer.html",
               "src/frontend/js/shared.js",
               "src/frontend/js/viewer-panel.js",
               "src/frontend/js/i18n.js",
+              "src/frontend/js/diagnostics.js",
               "assets/icon.ico",
               "docs/changelog.docx",
               "docs/PatchworkPDF_Manual.pdf",
@@ -161,6 +162,7 @@ packages = [
     "numpy",
     "reportlab",
     "pytesseract",
+    "psutil",       # About > Diagnostics: process memory (degrades without it)
     "docx",
     "openpyxl",
     # Ruled-table detection for Export-to-Excel.  pdfminer.six ships cmap data

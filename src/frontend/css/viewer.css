@@ -240,7 +240,9 @@ body.tab-dock-target #tb-tabs{
 .header-left{display:flex;align-items:center;gap:14px}
 .logo-small{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:800;
             letter-spacing:-0.3px;opacity:.9}
-.logo-small span{color:var(--accent)}
+.logo-small .logo-accent{color:var(--accent)}
+/* "– Viewer" / "– Layout": the screen name, quieter than the product name */
+.logo-small .logo-sep,.logo-small .logo-role{color:var(--text-dim);font-weight:600}
 .page-label{font-size:12px;font-family:'DM Mono',monospace;color:var(--text-dim);
             background:var(--surface2);padding:4px 10px;border-radius:6px;
             border:1px solid var(--border);max-width:500px;white-space:nowrap;
@@ -1768,7 +1770,9 @@ kbd {
 .header-left{display:flex;align-items:center;gap:14px}
 .logo-small{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:800;
             letter-spacing:-0.3px;opacity:.9}
-.logo-small span{color:var(--accent)}
+.logo-small .logo-accent{color:var(--accent)}
+/* "– Viewer" / "– Layout": the screen name, quieter than the product name */
+.logo-small .logo-sep,.logo-small .logo-role{color:var(--text-dim);font-weight:600}
 .page-label{font-size:12px;font-family:'DM Mono',monospace;color:var(--text-dim);
             background:var(--surface2);padding:4px 10px;border-radius:6px;
             border:1px solid var(--border);max-width:600px;white-space:nowrap;
@@ -1888,3 +1892,91 @@ textarea:focus-visible,
   opacity:.72;white-space:normal;overflow-wrap:anywhere;hyphens:auto}
 .at-stamp-opt:hover{opacity:1}
 .at-stamp-opt.active{opacity:1;box-shadow:0 0 0 2px var(--accent)}
+
+/* ─── Diagnostics (About > Diagnostics, v3.6) ─── */
+#diag-modal {
+  display: none;
+  position: fixed; inset: 0;
+  background: rgba(0,0,0,0.6);
+  z-index: 600;
+  align-items: center;
+  justify-content: center;
+}
+.diag-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  width: min(1100px, 94vw);
+  height: 90vh;
+  display: flex; flex-direction: column;
+  box-shadow: 0 24px 60px rgba(0,0,0,0.6);
+  overflow: hidden;
+}
+.diag-head {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+  padding: 16px 18px 12px; border-bottom: 1px solid var(--border);
+}
+.diag-title { font-size: 16px; font-weight: 700; color: var(--text); }
+.diag-sub { font-size: 12px; color: var(--text-dim); margin-top: 3px; max-width: 560px; }
+.diag-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.diag-body {
+  flex: 1; min-height: 0;
+  display: flex; flex-direction: column; gap: 12px;
+  padding: 12px 18px 16px;
+}
+.diag-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
+  overflow-y: auto; flex: 0 1 auto; max-height: 48%;
+}
+.diag-card {
+  background: var(--surface2); border: 1px solid var(--border);
+  border-radius: 8px; padding: 10px 12px; min-width: 0;
+}
+.diag-wide { grid-column: 1 / -1; }
+.diag-h {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-dim); margin-bottom: 8px;
+}
+.diag-note { font-size: 11px; color: var(--text-dim); margin: -4px 0 8px; }
+.diag-kv {
+  display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px;
+  font-size: 12px; color: var(--text);
+}
+.diag-kv-2 { grid-template-columns: max-content 1fr max-content 1fr; }
+.diag-kv .k { color: var(--text-dim); }
+.diag-kv .v { font-family: 'DM Mono', monospace; overflow-wrap: anywhere; }
+.diag-kv .v.bad { color: var(--danger); }
+.diag-mini {
+  font: inherit; font-size: 11px; text-transform: none; letter-spacing: 0; font-weight: 500;
+  background: transparent; color: var(--text); border: 1px solid var(--border);
+  border-radius: 5px; padding: 2px 8px; cursor: pointer;
+}
+.diag-mini:hover { border-color: var(--accent); }
+.diag-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.diag-table th { text-align: left; font-weight: 600; color: var(--text-dim); padding: 3px 8px 3px 0; }
+.diag-table td { padding: 3px 8px 3px 0; color: var(--text); border-top: 1px solid var(--border); }
+.diag-table td.num, .diag-table th.num { text-align: right; font-family: 'DM Mono', monospace; }
+.diag-table td.name { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diag-tag { font-size: 10px; color: var(--danger); border: 1px solid var(--danger); border-radius: 4px; padding: 0 4px; margin-left: 6px; }
+.diag-log-card { flex: 1; min-height: 160px; display: flex; flex-direction: column; }
+.diag-log-tools { display: flex; align-items: center; gap: 8px; text-transform: none; letter-spacing: 0; font-weight: 500; flex-wrap: wrap; }
+.diag-log-tools select, .diag-log-tools input[type=search] {
+  font: inherit; font-size: 12px; background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: 5px; padding: 2px 6px;
+}
+.diag-log-tools input[type=search] { width: 160px; }
+.diag-check { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text); cursor: pointer; }
+.diag-log {
+  flex: 1; min-height: 0; overflow: auto;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+  font-family: 'DM Mono', Consolas, monospace; font-size: 11px; line-height: 1.45;
+  padding: 6px 8px; color: var(--text); white-space: pre; tab-size: 4;
+}
+.diag-log .ln.warn  { color: #e0a030; }
+.diag-log .ln.error { color: var(--danger); }
+.diag-log .ln.debug { color: var(--text-dim); }
+@media (max-width: 760px) {
+  .diag-grid { grid-template-columns: 1fr; }
+  .diag-kv-2 { grid-template-columns: max-content 1fr; }
+}

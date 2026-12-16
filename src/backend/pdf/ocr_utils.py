@@ -99,7 +99,10 @@ _TESS_MAJOR             = None   # tesseract major version; decides TESSDATA_PRE
 # Reentrant, so a helper can take it itself and still be called by code that
 # already holds it (pdf_core.render_page_thumbnail is both).  With a plain Lock
 # the helpers had to rely on every caller remembering, and several did not.
-_NATIVE_LOCK = threading.RLock()
+# A TimedRLock is a threading.RLock that also records how long callers wait
+# for it and hold it (shown in About > Diagnostics) — same semantics otherwise.
+from pdf.timed_lock import TimedRLock as _TimedRLock
+_NATIVE_LOCK = _TimedRLock('pdfium')
 
 _TESSERACT_WIN_PATHS = [
     r'C:\Program Files\Tesseract-OCR\tesseract.exe',

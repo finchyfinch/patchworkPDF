@@ -54,6 +54,9 @@ copy — keep it updated when project-wide facts change.
   that calls into it must be added to `_NEEDS_HEAVY`**, or it fails in the
   moments after launch before the background load finishes.
 - `locales\` — UI strings; keep `data-i18n` keys in sync when editing HTML.
+  **`data-i18n` replaces the element's FIRST text node**, so put it on the
+  span that holds only the translatable words — on the whole Layout title it
+  turned "Patchwork PDF — Layout" into "Layout PDF — Layout" (fixed v3.6).
 - `assets\tessdata\*.traineddata` — ~11 MB of OCR language data (eng/spa/fra/
   deu/ita). **Part of the shipped payload, not optional and not git-ignored** —
   a folder copy that loses them yields an installer that only OCRs in English.
@@ -1000,6 +1003,36 @@ object. See `docs/EDITOR_VIEWER_MERGE_PLAN.md` for the whole programme.
   command line had no links at all. `_resetViewerState()` clears `_allLinks`,
   so a missed site is a document with silently no links, not a stale one.
 - Guarded by `tests/test_viewer_links.py` and `tests/js/viewer_links.test.mjs`.
+
+## Diagnostics window (About > Diagnostics, v3.6)
+
+- **A modal, not a tab.** Every tab is a document — loading, unsaved flags,
+  recovery and the session cap all assume it — and a second native window
+  brings back the WebView2 focus traps. `#diag-modal` in viewer.html,
+  `js/diagnostics.js` (its own route in entry.py and its own line in
+  setup.py's asset list), backend `services/diagnostics.py`.
+- **It polls only while open** (stats 2 s, log 1.5 s; stopped while the
+  window is hidden) and its own `/api/diagnostics/*` calls are left out of the
+  request timings it reports.
+- **Memory per tab is not an OS figure**: all tabs share one Python process
+  and one WebView renderer. Per document it reports the data the session holds
+  (page bytes, thumbnails, OCR source, undo/redo, `*_cache` keys); process
+  totals come from `psutil` (in requirements, setup.py `packages` and the
+  Flatpak pip line — the window degrades without it).
+- **`_NATIVE_LOCK` is a `pdf.timed_lock.TimedRLock`**: same semantics as an
+  RLock (reentrant, `_is_owned()`), plus wait/hold timings for each outermost
+  acquisition — "Waiting for the renderer". Keep it a drop-in.
+- **The log tail returns whole lines** from a byte offset and restarts from
+  the top when the file is shorter than the offset (the rotating handler rolled
+  over). Its path is `log_config.LOG_PATH`.
+- The support bundle is both newest log files + `environment.json` (+ the
+  page's GPU/screen info) — never documents, but log lines carry file names,
+  and the button's tooltip says so. Native: `WindowApi.pick_bundle_path` then
+  POST the path (must end `.zip`); browser: GET as a download.
+- The "Copy details" text is deliberately English (it is read by whoever fixes
+  the bug). Technical names in the Environment rows (Python, pdfium, WebView)
+  are not translated.
+- Guarded by `tests/test_diagnostics.py`.
 
 ## Running / testing
 
