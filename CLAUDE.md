@@ -1034,6 +1034,52 @@ object. See `docs/EDITOR_VIEWER_MERGE_PLAN.md` for the whole programme.
   are not translated.
 - Guarded by `tests/test_diagnostics.py`.
 
+## Compress and the Save size (v3.6 rework)
+
+- **Engine: `pdf/compress.py`** (the old `_reencode_image_xobject` /
+  `_compress_page_data` are gone). Routes in `pdf_core`:
+  `/api/compress/estimate` (dry run of every preset → the SAVED file size),
+  `/api/compress/preview` (before/after PNGs of one page, on a copy) and
+  `/api/compress` (ONE request for all ticked pages; progress via
+  `/api/progress`). Presets `compress.PRESETS`: email 100 dpi/q50, screen
+  150/q65, print 225/q80; custom 50–400 dpi.
+- **Sizes shown to the user are always `len(_build_merged_pdf(...))`**, never
+  sums of per-page bytes: each split page carries its own copy of shared
+  fonts/pictures, so a 9.8 MB manual "summed" to 73 MB.
+- **A split page carries pictures it does not draw**: a shared resource
+  dictionary lists every picture on every page, and a TOC `/GoTo` link drags
+  its whole target page (and its pictures) into the one-page PDF. Compress
+  therefore drops undrawn `/XObject` entries and writes the SAME replacement
+  into every copy of a picture (`_image_key`), or Save stores old and new —
+  the estimate said 1.2 MB and the file was 2.5 MB until this was found.
+- **Adobe CMYK JPEGs are stored inverted**; pdfium inverts, Pillow/pikepdf do
+  not. `_decode_jpeg` inverts (respecting `/Decode`); CMYK goes to sRGB via the
+  image's ICC profile when it has one. The old code blacked these pictures out.
+- **Resolution = pixels ÷ the size the picture is DRAWN** (content stream
+  parsed for `q Q cm Do` only, with the CTM, through form XObjects). Flat
+  graphics (screenshots, diagrams) stay lossless — Flate with the PNG Up
+  predictor, or an exact palette; reduced to 256 colours only below
+  q75. JPEGs are re-encoded only when downsampled or saved well above the
+  preset's quality (estimated from the quantisation table). ASCII85/Hex
+  wrappers are peeled off. Pages with < 24 KB of pictures are not parsed
+  (CAD/wiring sheets have tens of MB of content stream).
+- **Black & white (scans)**: only for a picture covering ≥60% of the page that
+  looks like text (≥90% of pixels near ink or paper); CCITT G4 in one TIFF
+  strip, `/BlackIs1` from the TIFF photometric — get it wrong and the page is a
+  negative. A page B&W would spoil falls back to colour.
+- **Every rewritten page is verified** (`_looks_intact`: 36-dpi grey renders,
+  8 px blocks; any block moving > 110 levels, 170 for B&W, keeps the original
+  bytes, logged `[compress] verify`). Keep it: it is what caught the inverted
+  G4 during development.
+- Pixel work runs in a thread pool outside `_NATIVE_LOCK` (Pillow releases the
+  GIL; ~3x on 4+ cores); all pikepdf/pdfium work holds the lock.
+- **Save dedupes until stable** (`_dedupe_until_stable`): a picture with a soft
+  mask only becomes identical after its masks merge, so one pass left 3 MB of
+  duplicates (+37% on save). Then `_pack_object_streams` repacks losslessly.
+- Guarded by `tests/test_compress.py`. Sample-file benchmark (not in the
+  repo): SAT procedure 6.4 → 1.2 MB (Email), Ricelake manual 9.8 → 5.8 MB,
+  page_10 manual 8.9 → 4.4 MB, scanned SAT 6.1 → 1.4 MB with B&W.
+
 ## Running / testing
 
 - `pytest` from the project root runs everything; each `tests\test_*.py` also

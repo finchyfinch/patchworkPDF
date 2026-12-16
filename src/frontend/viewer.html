@@ -1511,44 +1511,68 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 
 <!-- Compress Modal -->
 <div id="compress-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:200;align-items:center;justify-content:center" onclick="if(event.target===this)hideCompress()">
-  <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:28px;max-width:430px;width:90%;box-shadow:0 24px 64px rgba(0,0,0,.5)">
-    <div style="font-size:16px;font-weight:600;margin-bottom:8px;display:flex;align-items:center;gap:8px" data-i18n="compress_modal.compress_pdf">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="10" y1="20" x2="21" y2="9"/><line x1="3" y1="15" x2="14" y2="4"/></svg>
-      Compress PDF
-    </div>
-    <p style="font-size:13px;color:var(--text-dim);margin-bottom:18px;line-height:1.6" data-i18n="compress_modal.re_renders_every_page">Shrinks the pictures inside each page to a lower resolution. Text and drawings are left as they are, so pages stay sharp and searchable. Best for PDFs with high-resolution images, such as those from Word/Excel.</p>
-    <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:18px">
-      <div style="font-size:13px;color:var(--text-dim);display:flex;align-items:center;gap:10px" data-i18n="compress_modal.quality_preset">
-        Quality preset
-        <select id="compress-preset" onchange="updateCompressPreset()" style="background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:5px 8px;font-size:13px;flex:1">
-          <option value="screen" data-i18n="compress_preset.screen_96_dpi_smallest">Screen — 96 dpi, smallest file</option>
-          <option value="ebook" selected data-i18n="compress_preset.balanced_150_dpi_good">Balanced — 150 dpi, good quality</option>
-          <option value="print" data-i18n="compress_preset.print_200_dpi_high">Print — 200 dpi, high quality</option>
-          <option value="custom" data-i18n="compress_preset.custom">Custom…</option>
-        </select>
+  <div class="cmp-box" role="dialog" aria-modal="true" aria-labelledby="cmp-title">
+    <div class="cmp-main">
+      <div id="cmp-title" class="cmp-title">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="10" y1="20" x2="21" y2="9"/><line x1="3" y1="15" x2="14" y2="4"/></svg>
+        <span data-i18n="compress_modal.compress_pdf">Compress PDF</span>
       </div>
-      <div id="compress-custom" style="display:none;flex-direction:column;gap:10px">
-        <div style="font-size:13px;color:var(--text-dim);display:flex;align-items:center;gap:8px">
-          <span style="width:90px" data-i18n="compress_custom.resolution">Resolution</span>
-          <input type="range" id="compress-dpi" min="72" max="300" value="150" oninput="document.getElementById('compress-dpi-val').textContent=this.value" style="flex:1">
-          <span id="compress-dpi-val" style="font-family:monospace;width:36px;text-align:right">150</span><span style="font-size:12px" data-i18n="compress_custom.dpi"> dpi</span>
+      <p class="cmp-intro" data-i18n="compress_modal.intro">Makes the file smaller by re-saving the pictures in it. Text and drawings are never changed, so pages stay sharp and searchable.</p>
+      <div class="cmp-now"><span id="cmp-now-size"></span><span id="cmp-scope" class="cmp-scope"></span></div>
+      <div class="cmp-presets" role="radiogroup">
+        <label class="cmp-preset"><input type="radio" name="cmp-preset" value="email" onchange="updateCompressPreset()">
+          <span class="cmp-p-text"><span class="cmp-p-name" data-i18n="compress_preset.email">Email</span><span class="cmp-p-desc" data-i18n="compress_preset.email_desc">Smallest file. Pictures at 100 dpi: fine on screen, soft when zoomed in or printed.</span></span>
+          <span class="cmp-p-size" data-cmp-size="email"></span></label>
+        <label class="cmp-preset"><input type="radio" name="cmp-preset" value="screen" checked onchange="updateCompressPreset()">
+          <span class="cmp-p-text"><span class="cmp-p-name" data-i18n="compress_preset.screen">Screen reading</span><span class="cmp-p-desc" data-i18n="compress_preset.screen_desc">Pictures at 150 dpi: sharp on screen, fine for printing at home.</span></span>
+          <span class="cmp-p-size" data-cmp-size="screen"></span></label>
+        <label class="cmp-preset"><input type="radio" name="cmp-preset" value="print" onchange="updateCompressPreset()">
+          <span class="cmp-p-text"><span class="cmp-p-name" data-i18n="compress_preset.print">Print</span><span class="cmp-p-desc" data-i18n="compress_preset.print_desc">Pictures at 225 dpi: close to the original, the smallest saving.</span></span>
+          <span class="cmp-p-size" data-cmp-size="print"></span></label>
+        <label class="cmp-preset"><input type="radio" name="cmp-preset" value="custom" onchange="updateCompressPreset()">
+          <span class="cmp-p-text"><span class="cmp-p-name" data-i18n="compress_preset.custom">Custom</span><span class="cmp-p-desc" data-i18n="compress_preset.custom_desc">Choose the picture resolution and JPEG quality yourself.</span></span>
+          <span class="cmp-p-size" data-cmp-size="custom"></span></label>
+      </div>
+      <div id="compress-custom" class="cmp-custom" style="display:none">
+        <div class="cmp-slider">
+          <span class="cmp-s-lbl" data-i18n="compress_custom.resolution">Resolution</span>
+          <input type="range" id="compress-dpi" min="50" max="400" step="5" value="150" oninput="compressCustomChanged()">
+          <span id="compress-dpi-val" class="cmp-s-val">150</span><span class="cmp-s-unit" data-i18n="compress_custom.dpi">dpi</span>
         </div>
-        <div style="font-size:13px;color:var(--text-dim);display:flex;align-items:center;gap:8px">
-          <span style="width:90px" data-i18n="compress_custom.jpeg_quality">JPEG quality</span>
-          <input type="range" id="compress-quality" min="10" max="95" value="60" oninput="document.getElementById('compress-q-val').textContent=this.value" style="flex:1">
-          <span id="compress-q-val" style="font-family:monospace;width:36px;text-align:right">60</span><span style="font-size:12px">%</span>
+        <div class="cmp-slider">
+          <span class="cmp-s-lbl" data-i18n="compress_custom.jpeg_quality">JPEG quality</span>
+          <input type="range" id="compress-quality" min="10" max="95" value="65" oninput="compressCustomChanged()">
+          <span id="compress-q-val" class="cmp-s-val">65</span><span class="cmp-s-unit">%</span>
         </div>
+        <div class="cmp-hint" data-i18n="compress_custom.hint">Lower numbers give a smaller file and softer pictures. 150 dpi and 65% suit most documents.</div>
       </div>
-      <div id="compress-scan-warn" style="display:none;font-size:12px;color:#ffc857;background:rgba(255,200,87,0.1);border:1px solid rgba(255,200,87,0.25);border-radius:6px;padding:8px 12px;line-height:1.5" data-i18n="compress_scan_warn.this_document_may_contain">
-        ⚠ This document may contain scanned pages. Compression will reduce text sharpness — consider using the Print preset (200 dpi) or higher.
+      <label id="cmp-bw-row" class="cmp-bw" style="display:none">
+        <input type="checkbox" id="cmp-bw" onchange="compressBwChanged()">
+        <span><span class="cmp-p-name" id="cmp-bw-label">Scanned text pages in black &amp; white</span>
+        <span class="cmp-p-desc" data-i18n="compress_modal.bw_desc">Much smaller, with crisp text. Colour and grey shading are lost; pages with photos stay in colour.</span></span>
+      </label>
+      <p class="cmp-warn" data-i18n="compress_modal.undo_note">Compression can't be undone. Save a copy first if you may need the original quality.</p>
+      <div class="cmp-actions">
+        <button class="btn btn-ghost" id="cmp-preview-btn" onclick="toggleCompressPreview()" data-i18n="compress_modal.preview">Preview a page</button>
+        <span style="flex:1"></span>
+        <button class="btn btn-ghost" onclick="hideCompress()" data-i18n="compress_modal.cancel">Cancel</button>
+        <button class="btn btn-accent" id="cmp-go" onclick="doCompress()">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/></svg>
+          <span data-i18n="compress_modal.compress">Compress</span>
+        </button>
       </div>
     </div>
-    <div style="display:flex;gap:8px;justify-content:flex-end">
-      <button class="btn btn-ghost" onclick="hideCompress()" data-i18n="compress_modal.cancel">Cancel</button>
-      <button class="btn btn-accent" onclick="doCompress()" data-i18n="compress_modal.compress_all_pages">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/></svg>
-        Compress All Pages
-      </button>
+    <div id="cmp-preview" class="cmp-preview" style="display:none">
+      <div class="cmp-pv-head">
+        <span id="cmp-pv-page" class="cmp-pv-page"></span>
+        <span style="flex:1"></span>
+        <button class="btn btn-ghost" id="cmp-pv-zoom" onclick="compressPreviewZoom()" data-i18n="compress_modal.zoom">Zoom in</button>
+      </div>
+      <div class="cmp-pv-pair">
+        <div class="cmp-pv-col"><div class="cmp-pv-lbl" data-i18n="compress_modal.before">Before</div><div class="cmp-pv-scroll" id="cmp-pv-before-wrap"><img id="cmp-pv-before" alt=""></div></div>
+        <div class="cmp-pv-col"><div class="cmp-pv-lbl" data-i18n="compress_modal.after">After</div><div class="cmp-pv-scroll" id="cmp-pv-after-wrap"><img id="cmp-pv-after" alt=""></div></div>
+      </div>
+      <div id="cmp-pv-status" class="cmp-pv-status"></div>
     </div>
   </div>
 </div>
@@ -1882,12 +1906,13 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 <div id="whats-new-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:10003;align-items:center;justify-content:center">
   <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:24px 24px 18px;max-width:520px;width:92%;box-shadow:0 24px 64px rgba(0,0,0,.5);max-height:82vh;overflow-y:auto">
     <div style="font-size:16px;font-weight:600;margin-bottom:4px;color:var(--text)" data-i18n="whats_new.title">What's new in this version</div>
-    <div style="font-size:12px;color:var(--text-dim);margin-bottom:14px" data-i18n="whats_new.subtitle">Version 3.6 opens large linked documents much faster, and fixes editing text on drawings from Revit, AutoCAD and other CAD programs.</div>
+    <div style="font-size:12px;color:var(--text-dim);margin-bottom:14px" data-i18n="whats_new.subtitle">Version 3.6 opens large linked documents much faster, makes Compress far more effective, and fixes editing text on drawings from Revit, AutoCAD and other CAD programs.</div>
 
     <div style="font-size:13px;color:var(--text);line-height:1.65">
       <ul style="margin:0 0 14px 18px;padding:0">
         <li data-i18n="whats_new.v36_item_open_speed">Opening files: manuals and other long documents with many internal links (a linked table of contents or index) open many times faster — a 180-page manual took over 40 seconds and now opens in a few.</li>
         <li data-i18n="whats_new.v36_item_cad_origin">Edit text: on drawings exported from Revit, AutoCAD and other CAD programs, much of the text — often the whole title block, revision included — could not be edited. All of it can now, and words read from images (OCR) now line up with the page.</li>
+        <li data-i18n="whats_new.v36_item_compress">Compress (Layout) has been rebuilt: presets named for what the file is for (Email, Screen reading, Print), each showing the size the saved file will have, a before-and-after page preview, and much smaller files. Pictures in CMYK colour no longer turn black, and saving no longer makes files larger.</li>
         <li data-i18n="whats_new.v36_item_diagnostics">Troubleshooting: About › Diagnostics shows memory use, how long pages wait to render, system details and a live view of the log, and can save a support bundle to send with a bug report.</li>
       </ul>
       <p style="margin:0;color:var(--text-dim)" data-i18n="whats_new.body_4">

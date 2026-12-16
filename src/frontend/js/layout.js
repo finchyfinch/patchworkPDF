@@ -688,102 +688,250 @@ function suggestedSelectionFilename() {
   return base + '_selection.pdf';
 }
 
-async function showCompress() {
-  const warn = document.getElementById('compress-scan-warn');
-  warn.style.display = 'none';
-  document.getElementById('compress-modal').style.display = 'flex';
-  updateCompressPreset();
-  // Asynchronously flag scanned pages so the modal isn't blocked on the check.
-  try {
-    const ids = pages.filter(p => selectedIds.has(p.id)).map(p => p.id);
-    if (!ids.length) return;
-    const res  = await apiFetch('/api/compress/scan_check', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({session_id: sessionId, page_ids: ids})
-    });
-    const data = await res.json();
-    // Only reveal if the modal is still open (user may have cancelled meanwhile).
-    if (data.scanned &&
-        document.getElementById('compress-modal').style.display !== 'none') {
-      warn.style.display = 'block';
-    }
-  } catch (_) { /* warning is advisory — ignore check failures */ }
+// ─── Compress (v3.6 rework) ──────────────────────────────────────────
+// The dialog shows, for every preset, the size the SAVED FILE would have —
+// estimated by the server with a dry run of the same engine — so the choice is
+// "how small, at what quality" in real numbers.  A preview renders one page
+// before/after.  Compress itself is ONE request for all ticked pages; the
+// server loops and reports progress via /api/progress.
+let _cmp = { est: null, estSeq: 0, customTimer: null, pvOpen: false, pvSeq: 0,
+             pvTimer: null, pvPage: null, zoom: false };
+
+function _cmpIds() { return pages.filter(p => selectedIds.has(p.id)).map(p => p.id); }
+function _cmpPreset() {
+  const r = document.querySelector('input[name="cmp-preset"]:checked');
+  return r ? r.value : 'screen';
 }
-function hideCompress() {
-  document.getElementById('compress-modal').style.display = 'none';
-}
-function updateCompressPreset() {
-  const v = document.getElementById('compress-preset').value;
-  document.getElementById('compress-custom').style.display = (v==='custom') ? 'flex' : 'none';
-  const map = {screen:[96,45], ebook:[150,60], print:[200,75]};
-  if (v !== 'custom') {
-    const [dpi,q] = map[v];
-    document.getElementById('compress-dpi').value = dpi;
-    document.getElementById('compress-dpi-val').textContent = dpi;
-    document.getElementById('compress-quality').value = q;
-    document.getElementById('compress-q-val').textContent = q;
+function _cmpBody(extra) {
+  const preset = _cmpPreset();
+  const body = { session_id: sessionId, page_ids: _cmpIds(), preset,
+                 bw: !!(document.getElementById('cmp-bw') || {}).checked };
+  if (preset === 'custom') {
+    body.dpi = parseInt(document.getElementById('compress-dpi').value, 10);
+    body.quality = parseInt(document.getElementById('compress-quality').value, 10);
   }
+  return Object.assign(body, extra || {});
 }
+
 function fmtBytes(n) {
   if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
   if (n >= 1024) return Math.round(n / 1024) + ' KB';
   return n + ' B';
 }
 
-function compressProgressHtml(done, total) {
-  const pct = Math.round(done / total * 100);
-  return `Compressing page ${Math.min(done + 1, total)} of ${total}…` +
-    `<div style="margin:10px auto 0;width:220px;height:6px;background:var(--surface2);` +
-    `border:1px solid var(--border);border-radius:3px;overflow:hidden">` +
-    `<div style="width:${pct}%;height:100%;background:var(--accent);transition:width .15s"></div></div>`;
+function showCompress() {
+  const ids = _cmpIds();
+  if (!ids.length) return;
+  _cmp.est = null; _cmp.pvPage = null;
+  document.getElementById('cmp-bw-row').style.display = 'none';
+  document.getElementById('cmp-bw').checked = false;
+  document.getElementById('cmp-now-size').textContent = window.t('compress_modal.measuring');
+  document.getElementById('cmp-scope').textContent = ids.length === pages.length ? ''
+    : window.t('compress_modal.scope', { count: ids.length, total: pages.length });
+  _cmpShowPreview(false);
+  document.getElementById('compress-modal').style.display = 'flex';
+  updateCompressPreset();
+  _cmpEstimate();
+}
+function hideCompress() {
+  document.getElementById('compress-modal').style.display = 'none';
+  _cmp.estSeq++; _cmp.pvSeq++;
+  clearTimeout(_cmp.customTimer); clearTimeout(_cmp.pvTimer);
+}
+function _cmpOpen() { return document.getElementById('compress-modal').style.display !== 'none'; }
+
+async function _cmpEstimate() {
+  const seq = ++_cmp.estSeq;
+  _cmpRenderSizes();
+  try {
+    const body = { session_id: sessionId, page_ids: _cmpIds() };
+    if (_cmpPreset() === 'custom') {
+      body.custom = { dpi: parseInt(document.getElementById('compress-dpi').value, 10),
+                      quality: parseInt(document.getElementById('compress-quality').value, 10) };
+    }
+    const res = await apiFetch('/api/compress/estimate', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await res.json();
+    if (seq !== _cmp.estSeq || !_cmpOpen()) return;
+    if (data.error) throw apiErr(data);
+    _cmp.est = data;
+    document.getElementById('cmp-now-size').innerHTML = '';
+    const now = document.getElementById('cmp-now-size');
+    now.appendChild(document.createTextNode(window.t('compress_modal.size_now') + ' '));
+    const b = document.createElement('b'); b.textContent = fmtBytes(data.current_size); now.appendChild(b);
+    const bwRow = document.getElementById('cmp-bw-row');
+    bwRow.style.display = data.scan_pages > 0 ? 'flex' : 'none';
+    document.getElementById('cmp-bw-label').textContent =
+      window.t('compress_modal.bw', { count: data.scan_pages });
+    _cmpRenderSizes();
+  } catch (e) {
+    if (seq !== _cmp.estSeq) return;
+    document.getElementById('cmp-now-size').textContent = '';
+    document.querySelectorAll('[data-cmp-size]').forEach(el => { el.textContent = ''; });
+  }
 }
 
-async function doCompress() {
-  hideCompress();
-  const dpi     = parseInt(document.getElementById('compress-dpi').value);
-  const quality = parseInt(document.getElementById('compress-quality').value);
-  // Compress only the checked pages (every page by default).
-  const targets = pages.filter(p => selectedIds.has(p.id));
-  const total   = targets.length;
-  if (total === 0) return;
-  let oldTotal = 0, newTotal = 0, failed = 0;
+function _cmpRenderSizes() {
+  const est = _cmp.est;
+  const bw = document.getElementById('cmp-bw').checked;
+  document.querySelectorAll('.cmp-preset').forEach(l => {
+    const inp = l.querySelector('input'); l.classList.toggle('sel', !!(inp && inp.checked));
+  });
+  document.querySelectorAll('[data-cmp-size]').forEach(el => {
+    const key = el.getAttribute('data-cmp-size');
+    el.textContent = '';
+    if (!est) { el.textContent = window.t('compress_modal.estimating'); return; }
+    const p = est.presets && est.presets[key];
+    // Custom is estimated only once it is chosen (its sliders change the answer).
+    if (!p) { el.textContent = key === 'custom' && _cmpPreset() === 'custom'
+                ? window.t('compress_modal.estimating') : ''; return; }
+    const size = bw && p.size_bw != null ? p.size_bw : p.size;
+    const saved = est.current_size - size;
+    const pct = est.current_size > 0 ? Math.round(saved / est.current_size * 100) : 0;
+    const top = document.createElement('span'); top.textContent = '≈ ' + fmtBytes(size);
+    el.appendChild(top);
+    const sub = document.createElement('span');
+    if (pct >= 1) { sub.className = 'cmp-pct'; sub.textContent = '−' + pct + '%'; }
+    else { sub.className = 'cmp-pct cmp-none'; sub.textContent = window.t('compress_modal.no_saving'); }
+    el.appendChild(sub);
+  });
+}
+
+function updateCompressPreset() {
+  const v = _cmpPreset();
+  document.getElementById('compress-custom').style.display = (v === 'custom') ? 'flex' : 'none';
+  document.getElementById('compress-dpi-val').textContent = document.getElementById('compress-dpi').value;
+  document.getElementById('compress-q-val').textContent = document.getElementById('compress-quality').value;
+  if (v === 'custom' && _cmp.est && !(_cmp.est.presets || {}).custom) _cmpEstimate();
+  else _cmpRenderSizes();
+  _cmpPreviewSoon();
+}
+function compressCustomChanged() {
+  document.getElementById('compress-dpi-val').textContent = document.getElementById('compress-dpi').value;
+  document.getElementById('compress-q-val').textContent = document.getElementById('compress-quality').value;
+  if (_cmp.est && _cmp.est.presets) delete _cmp.est.presets.custom;
+  _cmpRenderSizes();
+  clearTimeout(_cmp.customTimer);
+  _cmp.customTimer = setTimeout(_cmpEstimate, 450);
+  _cmpPreviewSoon();
+}
+function compressBwChanged() { _cmpRenderSizes(); _cmpPreviewSoon(); }
+
+// ── preview ──
+function _cmpShowPreview(on) {
+  _cmp.pvOpen = on;
+  document.getElementById('cmp-preview').style.display = on ? 'flex' : 'none';
+  document.querySelector('#compress-modal .cmp-box').classList.toggle('with-preview', on);
+  const btn = document.getElementById('cmp-preview-btn');
+  if (btn) btn.textContent = window.t(on ? 'compress_modal.hide_preview' : 'compress_modal.preview');
+  if (!on) {
+    document.getElementById('cmp-pv-before').removeAttribute('src');
+    document.getElementById('cmp-pv-after').removeAttribute('src');
+  }
+}
+function toggleCompressPreview() {
+  _cmpShowPreview(!_cmp.pvOpen);
+  if (_cmp.pvOpen) _cmpPreview();
+}
+function _cmpPreviewSoon() {
+  if (!_cmp.pvOpen) return;
+  clearTimeout(_cmp.pvTimer);
+  _cmp.pvTimer = setTimeout(_cmpPreview, 350);
+}
+async function _cmpPreview() {
+  const seq = ++_cmp.pvSeq;
+  const status = document.getElementById('cmp-pv-status');
+  status.textContent = window.t('compress_modal.preview_working');
   try {
-    // One request per page so the overlay can show real progress and
-    // thumbnails refresh as each page finishes.
-    for (let i = 0; i < total; i++) {
-      const pg = targets[i];
-      showLoading(compressProgressHtml(i, total));
-      const res  = await apiFetch('/api/compress', {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({session_id: sessionId, page_id: pg.id, dpi, quality})
-      });
-      const data = await res.json();
-      if (data.error) throw apiErr(data);
-      oldTotal += data.old_size || 0;
-      newTotal += data.new_size || 0;
-      failed   += data.failed   || 0;
-      const result = data.pages && data.pages[0];
-      if (result && result.thumbnail) {
-        pg.thumbnail = result.thumbnail;
-        const img = document.getElementById('card-' + pg.id)?.querySelector('.page-thumbnail img');
-        if (img) img.src = 'data:image/png;base64,' + result.thumbnail;
+    const res = await apiFetch('/api/compress/preview', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(_cmpBody({ page_id: _cmp.pvPage, scale: 2 })) });
+    const data = await res.json();
+    if (seq !== _cmp.pvSeq || !_cmp.pvOpen) return;
+    if (data.error) throw apiErr(data);
+    _cmp.pvPage = data.page_id;
+    document.getElementById('cmp-pv-before').src = data.before;
+    document.getElementById('cmp-pv-after').src = data.after;
+    document.getElementById('cmp-pv-page').textContent =
+      window.t('compress_modal.preview_page', { n: data.page_number });
+    status.textContent = data.changed ? '' : window.t('compress_modal.preview_unchanged');
+  } catch (e) {
+    if (seq === _cmp.pvSeq) status.textContent = window.t('compress_modal.preview_failed');
+  }
+}
+function compressPreviewZoom() {
+  _cmp.zoom = !_cmp.zoom;
+  document.getElementById('cmp-preview').classList.toggle('zoomed', _cmp.zoom);
+  document.getElementById('cmp-pv-zoom').textContent =
+    window.t(_cmp.zoom ? 'compress_modal.zoom_out' : 'compress_modal.zoom');
+}
+// Scroll the two panes together so the same spot is compared.
+(function () {
+  let busy = false;
+  const link = (a, b) => a && b && a.addEventListener('scroll', () => {
+    if (busy) return; busy = true;
+    b.scrollTop = a.scrollTop; b.scrollLeft = a.scrollLeft;
+    requestAnimationFrame(() => { busy = false; });
+  });
+  const go = () => {
+    const a = document.getElementById('cmp-pv-before-wrap');
+    const b = document.getElementById('cmp-pv-after-wrap');
+    link(a, b); link(b, a);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go);
+  else go();
+})();
+
+async function doCompress() {
+  const ids = _cmpIds();
+  if (!ids.length) return;
+  const body = _cmpBody({ progress_id: newProgressId() });
+  const before = _cmp.est ? _cmp.est.current_size : null;
+  hideCompress();
+  showLoading(window.t('compress_modal.working'));
+  let stopped = false;
+  const poll = async () => {
+    if (stopped) return;
+    try {
+      const r = await apiFetch('/api/progress?id=' + encodeURIComponent(body.progress_id));
+      const p = await r.json();
+      if (!stopped && p && p.total) {
+        showLoading(loadingProgressHtml(p.current, p.total,
+          window.t('compress_modal.progress', { current: p.current, total: p.total })));
       }
+    } catch (_) { /* transient */ }
+    if (!stopped) setTimeout(poll, 250);
+  };
+  setTimeout(poll, 150);
+  try {
+    const res  = await apiFetch('/api/compress', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await res.json();
+    if (data.error) throw apiErr(data);
+    for (const r of (data.pages || [])) {
+      if (!r.replaced || !r.thumbnail) continue;
+      const pg = pages.find(p => p.id === r.id);
+      if (pg) pg.thumbnail = r.thumbnail;
     }
-    _layoutDirty();
+    if (data.changed !== 0) _layoutDirty();
     renderGrid();
-    const saved = oldTotal - newTotal;
-    const pct   = oldTotal > 0 ? Math.round(saved / oldTotal * 100) : 0;
-    if (failed > 0) {
-      showToast(window.t('toast.compression_finished_failed', {count: failed}), 'error');
-    } else if (saved <= 0) {
-      showToast(window.t('toast.pages_are_already_smaller_than_the'), 'info');
-    } else {
+    const after = data.size_after;
+    if (data.changed === 0 || (before != null && after != null && after >= before)) {
+      showToast(window.t('toast.compress_nothing_to_gain'), 'info');
+    } else if (before != null && after != null) {
+      const pct = Math.round((before - after) / before * 100);
       showToast(window.t('toast.compression_complete',
-        {old: fmtBytes(oldTotal), new: fmtBytes(newTotal), pct: pct}), 'success');
+        { old: fmtBytes(before), new: fmtBytes(after), pct }), 'success');
+    } else {
+      showToast(window.t('toast.compression_done'), 'success');
     }
-  } catch(e) {
+    if (data.kept > 0) {
+      setTimeout(() => showToast(window.t('toast.compress_kept', { count: data.kept }), 'info'), 400);
+    }
+  } catch (e) {
     showToast(window.t('toast.compression_failed') + e.message, 'error');
   } finally {
+    stopped = true;
     hideLoading();
   }
 }

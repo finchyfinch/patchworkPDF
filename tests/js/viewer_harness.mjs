@@ -313,7 +313,12 @@ function _api(url, body, docs) {
                                     total_pages: 1, rotation: 0, thumbnail: '',
                                     width_pts: 595.28, height_pts: 841.89 } };
   }
-  if (url.startsWith('/api/compress'))     return { old_size: 100, new_size: 50, failed: 0, pages: [] };
+  if (url.startsWith('/api/compress/estimate')) {
+    return { current_size: 100, scan_pages: 0, images: 1, pages: 1,
+             presets: { email: { size: 40 }, screen: { size: 50 }, print: { size: 80 } } };
+  }
+  if (url.startsWith('/api/compress'))     return { success: true, size_after: 50, changed: 1, kept: 0,
+                                                  pages: [{ id: 'sessA-p1', replaced: true, thumbnail: '' }] };
   if (url.startsWith('/api/metadata'))     return { success: true, metadata: {} };
   if (url.startsWith('/api/set_password')) return { success: true, protected: !!body.password };
   if (url.startsWith('/api/viewer/fill_form')) return { success: true, updated: 1 };

@@ -676,8 +676,15 @@ def _build_merged_pdf(session, pages_to_save, include_outlines=True):
     # to decode every stream to hash it, which fails on images whose filter needs
     # an external binary we may not ship (e.g. JBIG2 needs jbig2dec).  A document
     # we cannot shrink must still save, so treat any failure here as "skip it".
+    #
+    # ONE pass is not enough.  Each page was split into its own PDF, so a shared
+    # image with a soft mask arrives as N copies of the image AND N copies of the
+    # mask: the first pass merges the masks, and only then do the N images (which
+    # pointed at different masks) become identical.  A single pass left 3 MB of
+    # byte-identical images in a 9 MB manual — saving grew it by 37%.  Repeat
+    # until the object count stops falling (two or three passes in practice).
     try:
-        writer.compress_identical_objects(remove_identicals=True, remove_orphans=True)
+        _dedupe_until_stable(writer)
     except Exception as exc:
         logger.info(f'[save] object compression skipped ({exc.__class__.__name__}: {exc})')
 
@@ -688,7 +695,45 @@ def _build_merged_pdf(session, pages_to_save, include_outlines=True):
     out_buf = io.BytesIO()
     writer.write(out_buf)
     merged_bytes = _form_utils.build_acroform_on_save(out_buf.getvalue(), pages_to_save)
+    merged_bytes = _pack_object_streams(merged_bytes)
     return _encrypt_pdf_bytes(merged_bytes, session.get('password', ''))
+
+
+_DEDUPE_MAX_PASSES = 6
+
+
+def _dedupe_until_stable(writer):
+    """Run pypdf's identical-object merge until it stops removing objects."""
+    def live():
+        objs = getattr(writer, '_objects', None)
+        return None if objs is None else sum(1 for o in objs if o is not None)
+    before = live()
+    for i in range(_DEDUPE_MAX_PASSES):
+        writer.compress_identical_objects(remove_identicals=True, remove_orphans=True)
+        after = live()
+        if before is None or after is None or after >= before:
+            break
+        before = after
+
+
+def _pack_object_streams(pdf_bytes):
+    """Lossless repack: put the small objects (page dicts, fonts' descriptors,
+    annotations) into compressed object streams.  Saves 5-20% on documents with
+    many pages or drawings (a 93-page wiring set: 9.3 -> 8.3 MB).  Streams are
+    not re-encoded.  Best effort: any failure returns the input unchanged."""
+    try:
+        import pikepdf
+        from pdf.ocr_utils import _NATIVE_LOCK
+        with _NATIVE_LOCK:
+            with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+                buf = io.BytesIO()
+                pdf.save(buf, compress_streams=True, recompress_flate=False,
+                         object_stream_mode=pikepdf.ObjectStreamMode.generate)
+        out = buf.getvalue()
+        return out if len(out) < len(pdf_bytes) else pdf_bytes
+    except Exception as exc:
+        logger.info(f'[save] object-stream packing skipped ({exc.__class__.__name__}: {exc})')
+        return pdf_bytes
 
 
 def _fs_path(path):
@@ -1315,144 +1360,59 @@ def _convert_to_pdf_bytes(src_path):
     raise RuntimeError(MANUAL_CONVERT_MSG)
 
 
-def _reencode_image_xobject(obj, quality, max_w, max_h):
-    """Downsample + re-encode a single image XObject in place, leaving the page's
-    content stream (text, vectors) untouched.  Returns True if the image was
-    replaced with a smaller version, False if it was left as-is.
-
-    Conservative by design — images we can't shrink without risking quality or
-    correctness are skipped: transparency/masks, 1-bit (bilevel/stencil) images,
-    and anything we can't decode.  This preserves searchable text and vector art,
-    unlike a full-page rasterise."""
-    import pikepdf
-    from PIL import Image as _PILImage
-
-    # Skip stencil masks and any image that carries transparency — re-encoding
-    # these as opaque JPEG would corrupt the page.
-    if obj.get('/ImageMask') or '/SMask' in obj or '/Mask' in obj:
-        return False
-    if int(obj.get('/BitsPerComponent', 8) or 8) < 8:
-        return False   # 1-/2-/4-bit (bilevel CCITT scans, palettes) — leave alone
-
-    try:
-        pil = pikepdf.PdfImage(obj).as_pil_image()
-    except Exception:
-        return False   # exotic colourspace/filter we can't decode — skip safely
-
-    mode = pil.mode
-    if 'A' in mode and mode != 'RGB':        # RGBA / LA / PA — has an alpha channel
-        return False
-    if mode in ('L', 'I', 'I;16'):
-        pil, colorspace = pil.convert('L'), '/DeviceGray'
-    else:
-        pil, colorspace = pil.convert('RGB'), '/DeviceRGB'
-
-    # Re-encoding an already-JPEG image that doesn't need downsampling just adds
-    # generational artifacts for no gain, so skip that case to protect quality.
-    filt    = str(obj.get('/Filter') or '')
-    is_jpeg = 'DCTDecode' in filt
-
-    w, h  = pil.size
-    scale = min(1.0, max_w / w, max_h / h)
-    if scale >= 1.0 and is_jpeg:
-        return False
-    if scale < 1.0:
-        pil = pil.resize((max(1, round(w * scale)), max(1, round(h * scale))),
-                         _PILImage.LANCZOS)
-
-    buf = io.BytesIO()
-    pil.save(buf, 'JPEG', quality=quality, optimize=True)
-    new_data = buf.getvalue()
-
-    # Don't replace if the re-encode isn't actually smaller than the stored stream.
-    try:
-        if len(new_data) >= len(obj.read_raw_bytes()):
-            return False
-    except Exception:
-        pass
-
-    obj.write(new_data, filter=pikepdf.Name('/DCTDecode'))
-    obj.ColorSpace      = pikepdf.Name(colorspace)
-    obj.BitsPerComponent = 8
-    obj.Width, obj.Height = pil.size
-    for k in ('/Decode', '/DecodeParms', '/SMask'):
-        if k in obj:
-            del obj[k]
-    return True
+def _compress_settings(data):
+    """The Compress dialog's choice -> compress.settings_for(...)."""
+    from pdf import compress as _compress
+    preset = data.get('preset') or 'screen'
+    if preset == 'custom':
+        return _compress.settings_for('screen', dpi=data.get('dpi', 150),
+                                      quality=data.get('quality', 65),
+                                      bw=bool(data.get('bw')))
+    return _compress.settings_for(preset if preset in _compress.PRESETS else 'screen',
+                                  bw=bool(data.get('bw')))
 
 
-def _compress_page_data(page_data, dpi, quality):
-    """Shrink one session page by downsampling/re-encoding only its embedded
-    image XObjects, leaving the content stream (text, vector art) intact so the
-    page stays searchable — the Adobe-style "reduce file size" behaviour rather
-    than a full-page rasterise.  Whichever is smaller (re-encoded vs. original)
-    is kept.  Returns (old_size, new_size, replaced)."""
+def _compress_targets(session, page_ids):
+    ids = set(page_ids or [])
+    return [p for p in session['pages'] if not ids or p['id'] in ids]
+
+
+def _saved_size(session):
+    """What Save would write for the whole document right now, in bytes."""
+    return len(_build_merged_pdf(session, session['pages']))
+
+
+def _richest_page(pages):
+    """The page with the most picture data — the most telling preview."""
     import pikepdf
     from pdf.ocr_utils import _NATIVE_LOCK
-
-    pdf_bytes = page_data['pdf_bytes']
-    old_size  = len(pdf_bytes)
-
-    pdf = pikepdf.open(io.BytesIO(pdf_bytes))
-    try:
-        page = pdf.pages[0]
-        try:
-            mb     = [float(v) for v in page.mediabox]
-            pw, ph = mb[2] - mb[0], mb[3] - mb[1]
-        except Exception:
-            pw, ph = 612.0, 792.0
-        # Target pixel caps assume an image could span the page, so a full-page
-        # scan downsamples to ~`dpi` while small inline images are left at their
-        # native resolution (scale >= 1.0 → re-encode only, no upscaling).
-        max_w = max(1, round(pw / 72.0 * dpi))
-        max_h = max(1, round(ph / 72.0 * dpi))
-
-        seen = set()
-        for name in list(page.images.keys()):
-            obj = page.images[name]
-            key = getattr(obj, 'objgen', None)
-            if key in seen:
-                continue
-            if key is not None:
-                seen.add(key)
-            try:
-                _reencode_image_xobject(obj, quality, max_w, max_h)
-            except Exception as e:
-                logger.warning(f"[compress] image {name} skipped: {e}")
-
-        buf = io.BytesIO()
-        pdf.save(buf, compress_streams=True,
-                 object_stream_mode=pikepdf.ObjectStreamMode.generate)
-    finally:
-        pdf.close()
-
-    new_bytes = buf.getvalue()
-    # Lossless object-stream packing above can shrink even image-free pages, so
-    # let the size comparison (not the presence of images) decide.
-    if len(new_bytes) >= old_size:
-        return old_size, old_size, False
-
-    page_data['pdf_bytes'] = new_bytes
+    best, best_n = None, -1
     with _NATIVE_LOCK:
-        page_data['thumbnail'] = render_page_thumbnail(new_bytes, 0)
-    return old_size, len(new_bytes), True
-
-
-def _page_is_scanned(pdf_bytes):
-    """True if page 0 has essentially no extractable text (image-only / scanned).
-    Used to warn before compression that text sharpness may be reduced.  Errs
-    toward False so a detection hiccup never shows a spurious warning."""
-    import pypdfium2 as _pdfium
-    from pdf.ocr_utils import _NATIVE_LOCK
-    try:
-        with _NATIVE_LOCK:
-            doc = _pdfium.PdfDocument(pdf_bytes)
+        for p in pages:
+            n = 0
             try:
-                return doc[0].get_textpage().count_chars() < 5
-            finally:
-                doc.close()
-    except Exception:
-        return False
+                with pikepdf.open(io.BytesIO(p['pdf_bytes'])) as pdf:
+                    for name, img in pdf.pages[0].images.items():
+                        n += int(img.get('/Length', 0) or 0)
+            except Exception:
+                pass
+            if n > best_n:
+                best, best_n = p, n
+    return best
+
+
+def _page_png_data_url(pdf_bytes, scale):
+    from pdf.ocr_utils import _NATIVE_LOCK
+    import pypdfium2 as _pdfium
+    with _NATIVE_LOCK:
+        doc = _pdfium.PdfDocument(pdf_bytes)
+        try:
+            img = doc[0].render(scale=scale).to_pil()
+        finally:
+            doc.close()
+    buf = io.BytesIO()
+    img.save(buf, 'PNG', optimize=False, compress_level=3)
+    return 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode('ascii')
 
 
 def register_core_routes(app, sessions, inject_token=None):
@@ -1717,64 +1677,104 @@ def register_core_routes(app, sessions, inject_token=None):
         return send_file(out_buf, mimetype='application/pdf',
                          as_attachment=True, download_name=get_save_filename(session))
 
-    @app.route('/api/compress', methods=['POST'])
-    def compress_pdf():
-        """Re-render pages at reduced DPI/quality to shrink file size.
-        With a page_id the request compresses that single page — the layout view
-        calls per page so it can show progress between requests."""
-        data       = request.json
-        session_id = data['session_id']
-        dpi        = max(72, min(300, int(data.get('dpi', 150))))
-        quality    = max(10, min(95, int(data.get('quality', 60))))
-        page_id    = data.get('page_id')
-        session    = sessions.get(session_id)
-        if not session:
-            return jsonify({'error': 'Session not found'}), 404
+    # ── Compress (v3.6 rework; engine in pdf/compress.py) ─────────────────────
+    # The dialog asks for an ESTIMATE first (real saved-file sizes for every
+    # preset), can show a before/after PREVIEW of one page, then runs ONE
+    # request for all ticked pages — the server owns the loop and reports
+    # progress through /api/progress.  Sizes are always what Save would write
+    # for the whole document, never sums of per-page bytes (those count every
+    # shared font and picture once per page: 73 MB for a 9.8 MB manual).
 
-        targets = [p for p in session['pages']
-                   if page_id is None or p['id'] == page_id]
-        if page_id is not None and not targets:
-            return jsonify({'error': 'Page not found'}), 404
-
-        results, old_total, new_total, failed = [], 0, 0, 0
-        with get_session_lock(session):
-            for page_data in targets:
-                try:
-                    old_size, new_size, replaced = _compress_page_data(page_data, dpi, quality)
-                except Exception as e:
-                    logger.warning(f"[compress] Page {page_data.get('id')} failed: {e}")
-                    failed += 1
-                    old_size = new_size = len(page_data['pdf_bytes'])
-                    replaced = False
-                old_total += old_size
-                new_total += new_size
-                if replaced:
-                    _recovery.mark_dirty(session, page_data['id'])
-                results.append({
-                    'id':        page_data['id'],
-                    'thumbnail': page_data.get('thumbnail'),
-                    'replaced':  replaced,
-                })
-
-        return jsonify({'pages': results, 'old_size': old_total, 'new_size': new_total,
-                        'failed': failed, 'success': failed == 0})
-
-    @app.route('/api/compress/scan_check', methods=['POST'])
-    def compress_scan_check():
-        """Report whether any of the given (or all) session pages are scanned/
-        image-only, so the layout view can show a 'reduces text sharpness'
-        warning before compressing.  Stops at the first scanned page found."""
+    @app.route('/api/compress/estimate', methods=['POST'])
+    def compress_estimate():
+        from pdf import compress as _compress
         data    = request.json or {}
         session = sessions.get(data.get('session_id', ''))
         if not session:
-            return jsonify({'scanned': False})
-        ids = set(data.get('page_ids') or [])
-        for page_data in session['pages']:
-            if ids and page_data['id'] not in ids:
-                continue
-            if _page_is_scanned(page_data['pdf_bytes']):
-                return jsonify({'scanned': True})
-        return jsonify({'scanned': False})
+            return jsonify({'error': 'Session not found'}), 404
+        with get_session_lock(session):
+            targets = list(_compress_targets(session, data.get('page_ids')))
+            current = _saved_size(session)
+        names = list(_compress.PRESETS)
+        settings = [_compress.settings_for(n) for n in names]
+        custom = data.get('custom')
+        if custom:
+            settings.append(_compress_settings(dict(custom, preset='custom')))
+        res = _compress.estimate(targets, settings)
+        if res['scan_pages']:
+            bw = [dict(st, bw=True) for st in settings]
+            res_bw = _compress.estimate(targets, bw)['results']
+        else:
+            res_bw = None
+        out = {}
+        keys = names + (['custom'] if custom else [])
+        for i, k in enumerate(keys):
+            out[k] = {'size': max(0, current - res['results'][i]['saved'])}
+            if res_bw:
+                out[k]['size_bw'] = max(0, current - res_bw[i]['saved'])
+        return jsonify({'current_size': current, 'presets': out,
+                        'scan_pages': res['scan_pages'], 'images': res['images'],
+                        'pages': len(targets)})
+
+    @app.route('/api/compress/preview', methods=['POST'])
+    def compress_preview():
+        """Before/after renders of one page with the chosen settings — computed
+        on a copy, nothing in the session changes."""
+        from pdf import compress as _compress
+        data    = request.json or {}
+        session = sessions.get(data.get('session_id', ''))
+        if not session:
+            return jsonify({'error': 'Session not found'}), 404
+        settings = _compress_settings(data)
+        with get_session_lock(session):
+            targets = _compress_targets(session, data.get('page_ids'))
+            page = next((p for p in targets if p['id'] == data.get('page_id')), None)
+            if page is None:
+                page = _richest_page(targets)
+            if page is None:
+                return jsonify({'error': 'No pages'}), 400
+            before = page['pdf_bytes']
+            index = next(i for i, p in enumerate(session['pages']) if p is page)
+        copy_page = {'id': page['id'], 'pdf_bytes': before}
+        _compress.run([copy_page], settings)
+        after = copy_page['pdf_bytes']
+        scale = max(1.0, min(3.0, float(data.get('scale', 1.5))))
+        return jsonify({'page_id': page['id'], 'page_number': index + 1,
+                        'before': _page_png_data_url(before, scale),
+                        'after': _page_png_data_url(after, scale),
+                        'changed': after is not before})
+
+    @app.route('/api/compress', methods=['POST'])
+    def compress_pdf():
+        """Compress the ticked pages (all when page_ids is empty) in one go."""
+        from pdf import compress as _compress
+        data       = request.json or {}
+        session    = sessions.get(data.get('session_id', ''))
+        if not session:
+            return jsonify({'error': 'Session not found'}), 404
+        settings = _compress_settings(data)
+        pid      = data.get('progress_id') or ''
+        try:
+            with get_session_lock(session):
+                targets = _compress_targets(session, data.get('page_ids'))
+                if not targets:
+                    return jsonify({'error': 'Page not found'}), 404
+                res = _compress.run(
+                    targets, settings,
+                    progress=lambda d, t: set_progress(pid, d, t, ''),
+                    thumbnail=render_page_thumbnail)
+                for page_id, info in res['pages'].items():
+                    if info['replaced']:
+                        _recovery.mark_dirty(session, page_id)
+                size_after = _saved_size(session)
+        finally:
+            clear_progress(pid)
+        pages = [{'id': k, 'thumbnail': v['thumbnail'], 'replaced': v['replaced']}
+                 for k, v in res['pages'].items()]
+        return jsonify({'success': True, 'pages': pages, 'size_after': size_after,
+                        'changed': sum(1 for v in res['pages'].values() if v['replaced']),
+                        'kept': sum(1 for v in res['pages'].values() if v['reverted']),
+                        'secs': res['secs']})
 
     @app.route('/api/session/pages', methods=['POST'])
     def session_pages():
