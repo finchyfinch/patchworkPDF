@@ -138,6 +138,40 @@ def test_a_meta_mark_rewrites_the_manifest_without_rewriting_page_bytes():
         st.close()
 
 
+def test_an_older_snapshot_never_lands_after_a_newer_one():
+    """The writer picks a session up and writes it a moment later.  A flush in
+    that gap (the app exiting) must wait, then write the newer state on top."""
+    import threading
+    st = _store()
+    real, picked_up, go = recovery._flush, threading.Event(), threading.Event()
+
+    def slow(snap):
+        if not picked_up.is_set():
+            picked_up.set()
+            go.wait(5)
+        real(snap)
+
+    recovery._flush = slow
+    try:
+        sess = _session()
+        recovery.mark_dirty(sess)
+        writer = threading.Thread(target=recovery.flush_all)
+        writer.start()
+        assert picked_up.wait(5)
+        sess['pages'].reverse()
+        recovery.mark_meta_dirty(sess)
+        exiting = threading.Thread(target=recovery.flush_all)
+        exiting.start()
+        exiting.join(0.3)
+        go.set()
+        writer.join(5)
+        exiting.join(5)
+        assert [p['id'] for p in st.manifest(sess)['pages']] == ['p2', 'p1', 'p0']
+    finally:
+        recovery._flush = real
+        st.close()
+
+
 def test_deleting_a_page_prunes_its_file_from_the_snapshot():
     st = _store()
     try:

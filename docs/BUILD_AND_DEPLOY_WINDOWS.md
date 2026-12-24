@@ -11,7 +11,7 @@ For the design behind the cross-platform work see
 | Requirement | Notes |
 |-------------|-------|
 | Windows 10 / 11 (x64) | Build on the same OS you ship — cx_Freeze cannot cross-compile. |
-| Python 3.12 (64-bit) | Match the interpreter bitness to your target. |
+| Python 3.14 (64-bit) | The version in `.python-version`; every Windows and macOS build stops on any other. Match the interpreter bitness to your target. |
 | Microsoft Edge WebView2 Runtime | The window backend. Pre-installed on current Windows; the installer can also carry the bootstrapper (see §4). |
 | Inno Setup 6 (optional) | For the `.exe` installer — https://jrsoftware.org/isinfo.php |
 | Microsoft Office (optional) | Only for high-fidelity Word/Excel **import** via COM. Without it the app falls back to LibreOffice, then to "convert manually". |
@@ -21,9 +21,13 @@ For the design behind the cross-platform work see
 ### Install Python dependencies
 ```bat
 python -m pip install --upgrade pip
-pip install -r requirements.txt
-python Scripts\pywin32_postinstall.py -install
+pip install -r requirements.txt -c constraints.txt
+python tools\check_deps.py
 ```
+`packaging\win\build_installer.bat` does this itself, in a private `.venv-build`
+folder, so an installer always ships the pinned versions whatever the PC's own
+Python has. `check_deps.py` stops any build whose packages differ.
+
 `requirements.txt` uses environment markers, so on Windows it automatically pulls
 `pywin32` (COM Office import) and `pythonnet` (the WebView2/.NET bridge). The
 macOS/Linux-only packages are skipped.
@@ -136,3 +140,15 @@ versions (see `platform_paths.user_data_dir()`):
 - [ ] `packaging\win\build_installer.bat` produces `PatchworkPDF_Setup_<version>.exe`
 - [ ] Installer tested on a clean VM (incl. WebView2 bootstrapping)
 - [ ] Uploaded to SourceForge with the matching `changelog.docx`
+
+---
+
+## Code signing (optional)
+
+Unsigned installers trigger the SmartScreen "unknown publisher" warning. Signing
+needs a certificate in your own name (a CA certificate on a token, or Azure
+Artifact Signing). Once `signtool` works on the build PC, set this before running
+`build_installer.bat`; it signs the app and the installer and stops on failure:
+```bat
+set PATCHWORK_SIGN_CMD=signtool sign /a /fd sha256 /tr http://timestamp.digicert.com /td sha256
+```

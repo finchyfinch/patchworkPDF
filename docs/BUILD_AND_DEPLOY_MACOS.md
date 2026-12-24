@@ -11,7 +11,7 @@ For the design behind the cross-platform work see
 | Requirement | Notes |
 |-------------|-------|
 | macOS 12+ | Build on the same OS/arch you ship — cx_Freeze cannot cross-compile. |
-| Python 3.12+ | python.org build or Homebrew. Verified on 3.14.6 (Intel, macOS 14). |
+| Python 3.14 | python.org build or Homebrew; the version in `.python-version`, checked by `tools/check_deps.py`. Verified on 3.14.6 (Intel, macOS 14). |
 | Xcode Command Line Tools | `xcode-select --install` (compilers for wheels). |
 | WKWebView | **System** — nothing to install. This is the pywebview `cocoa` backend. |
 | `create-dmg` (optional) | Nicer DMG layout: `brew install create-dmg`. Falls back to `hdiutil`. |
@@ -21,8 +21,9 @@ For the design behind the cross-platform work see
 ### Install Python dependencies
 ```bash
 python3 -m pip install --upgrade pip
-pip3 install -r requirements.txt
+pip3 install -r requirements.txt -c constraints.txt pytest
 ```
+`make_dmg.sh` runs `tools/check_deps.py` first and stops if any version differs.
 Thanks to environment markers, macOS pulls `pyobjc-framework-WebKit` (the cocoa
 backend binding) and skips the Windows-only packages.
 
@@ -35,7 +36,8 @@ environment marker, so Windows/Linux/Apple-Silicon resolution is unaffected):
   release with a `macosx_13_0_x86_64` wheel. `pikepdf.Real()` is 10.x-only, so
   `pdf/form_utils.py` deliberately uses plain Python numbers (valid on 9.x and 10.x).
 - `cryptography` (transitively via `pdfplumber` → `pdfminer.six`) — release 49.0
-  dropped Intel-macOS wheels entirely, so Intel pins `cryptography<49`.
+  dropped Intel-macOS wheels entirely, so Intel stays on `cryptography==48.0.1`.
+  That release has open advisories; the only cure is building it from source.
 
 Without those two pins, `pip install -r requirements.txt` fails on an Intel Mac
 trying to compile qpdf and Rust from source.

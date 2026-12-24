@@ -127,7 +127,7 @@ test('an unchanged answer is not pushed again', async () => {
 
 test('work registered by another check (a background tab) is counted', async () => {
   const h = loadShared();
-  // Stands in for viewer-panel's "any background tab dirty?" check.
+  // Stands in for the viewer's "any background tab dirty?" check.
   h.run('var __bgDirty = false; pwRegisterDirtyCheck(() => __bgDirty);');
   h.run('pwSetDocDirty(false)');
   deepEq(h.bridge.unsaved, [], 'nothing to report yet');

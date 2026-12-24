@@ -9,6 +9,7 @@ import glob
 import os
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 
 import _bootstrap  # noqa: F401  (path setup, and lets this file run standalone)
 
@@ -32,8 +33,11 @@ def test_frontend_suites():
     suites = _suites()
     assert suites, 'no front-end suites found in tests/js/'
     failures = []
-    for path in suites:
-        proc = subprocess.run([node, path], capture_output=True, text=True)
+    # Each suite is its own Node process, so they can run side by side.
+    with ThreadPoolExecutor(max(2, min(6, (os.cpu_count() or 2) // 2))) as pool:
+        procs = list(pool.map(lambda path: subprocess.run(
+            [node, path], capture_output=True, text=True, encoding='utf-8'), suites))
+    for path, proc in zip(suites, procs):
         print(f'--- {os.path.basename(path)}')
         print(proc.stdout.rstrip())
         if proc.returncode != 0:

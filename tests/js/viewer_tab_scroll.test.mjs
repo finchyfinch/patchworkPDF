@@ -10,7 +10,7 @@
  * in the viewer while the thumbnails stayed parked at the first document's
  * position.
  *
- * These drive the real src/frontend/js/viewer-panel.js (see viewer_harness.mjs)
+ * These drive the real src/frontend/js/viewer-*.js (see viewer_harness.mjs)
  * over a headless DOM, so they exercise the actual switch → reload → restore
  * path rather than a re-implementation of it.
  *

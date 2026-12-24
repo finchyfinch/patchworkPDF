@@ -2,7 +2,7 @@
 
 Why Ctrl+P was unreliable for so long
 -------------------------------------
-The page's own keydown listener (viewer-panel.js) can only hear a key when
+The page's own keydown listener (viewer-*.js) can only hear a key when
 keyboard focus is INSIDE the web content.  The web content is drawn by the
 separate WebView2 browser process; our process owns the WinForms window around
 it.  Whenever focus lands on that window instead of the page — after the OS

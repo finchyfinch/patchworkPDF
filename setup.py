@@ -63,14 +63,15 @@ for asset in ["src/frontend/viewer.html",
               "src/frontend/css/viewer.css",
               "src/frontend/js/layout.js",
               "src/frontend/js/shared.js",
-              "src/frontend/js/viewer-panel.js",
               "src/frontend/js/i18n.js",
               "src/frontend/js/diagnostics.js",
               "assets/icon.ico",
               "docs/changelog.docx",
               "docs/PatchworkPDF_Manual.pdf",
               "version.json",
-              "LICENSE.txt"]:
+              "LICENSE.txt",
+              *sorted(p.relative_to(app_dir).as_posix()
+                      for p in app_dir.glob("src/frontend/js/viewer-*.js"))]:
     path = app_dir / asset
     if path.exists():
         include_files.append((str(path), asset))

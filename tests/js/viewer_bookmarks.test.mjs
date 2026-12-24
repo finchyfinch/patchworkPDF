@@ -13,7 +13,7 @@
  *   • declining the confirmation sends nothing at all, and ids that no longer
  *     exist can never widen a later delete.
  *
- * These drive the real src/frontend/js/viewer-panel.js over the headless DOM.
+ * These drive the real src/frontend/js/viewer-*.js over the headless DOM.
  *
  * Run: node tests/js/viewer_bookmarks.test.mjs
  */

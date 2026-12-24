@@ -51,7 +51,7 @@ def _clean_font_name(raw):
     m = re.match(r'^[A-Z]{6}\+(.*)$', name)   # subset tag, e.g. BCDEEE+
     if m:
         name = m.group(1)
-    name = re.split(r'[-,]', name, 1)[0]      # drop "-BoldMT", ",Bold", …
+    name = re.split(r'[-,]', name, maxsplit=1)[0]      # drop "-BoldMT", ",Bold", …
     name = re.sub(r'(PSMT|PS|MT)$', '', name) # PostScript name suffixes
     # Split CamelCase style words a subset may leave joined (AptosBold → Aptos).
     name = re.sub(r'(Bold|Italic|Oblique|Regular|Light|Medium|SemiBold|Black|Heavy)+$',
@@ -271,6 +271,7 @@ def _extract_page_images(page):
                 continue
             if pil.mode not in ('RGB', 'RGBA', 'L'):
                 pil = pil.convert('RGB')
+            pil = pil.copy()            # no longer backed by pdfium's memory
             out.append({'kind': 'image', 'pil': pil,
                         'left': left, 'right': right,
                         'top': top, 'bottom': bottom})
@@ -499,8 +500,7 @@ def _build_tables_workbook(session, progress_id):
     total = len(session['pages'])
     collected = []                       # (page_no, rows)
     for pidx, page_data in enumerate(session['pages']):
-        set_progress(progress_id, pidx + 1, total,
-                     f"Scanning page {pidx + 1} of {total} for tables…")
+        set_progress(progress_id, pidx + 1, total, 'progress.scanning_tables')
         try:
             tables = _extract_page_tables(page_data['pdf_bytes'])
         except Exception:
@@ -512,7 +512,7 @@ def _build_tables_workbook(session, progress_id):
     if not collected:
         return b'', 0
 
-    set_progress(progress_id, total, total, 'Building spreadsheet…')
+    set_progress(progress_id, total, total, 'progress.building_sheet')
     wb = Workbook()
     wb.remove(wb.active)                  # drop the default empty sheet
     used = set()
@@ -803,6 +803,7 @@ def register_layout_routes(app, sessions, inject_token=None):
         session    = sessions.get(session_id)
         if not session:
             return jsonify({'error': 'Session not found'}), 404
+        from pdf.undo_history import _undo_without_pages
         with get_session_lock(session):
             pages = session.get('pages') or []
             idx = next((i for i, p in enumerate(pages) if p['id'] == page_id), None)
@@ -819,7 +820,7 @@ def register_layout_routes(app, sessions, inject_token=None):
             new_bms = [b for b in bms if b.get('page_id') in moved_ids]
             for key in ('annot_undo', 'annot_redo'):
                 if session.get(key):
-                    session[key] = [e for e in session[key] if e[0] not in moved_ids]
+                    session[key] = _undo_without_pages(session[key], moved_ids)
         # Its own name, so the tab says which part it is and Save never offers
         # to overwrite the original file.
         stem, ext = os.path.splitext(os.path.basename(str(moved[0].get('filename') or 'Document')))
@@ -834,6 +835,9 @@ def register_layout_routes(app, sessions, inject_token=None):
             'bookmarks':       new_bms,
             'metadata':        dict(session.get('metadata') or {}),
         }
+        # Half of a protected document is still protected.
+        if session.get('password'):
+            sessions[new_sid]['password'] = session['password']
         _recovery.mark_meta_dirty(session)
         _recovery.mark_dirty(sessions[new_sid])   # snapshot every page of the new doc
         logger.info('[split_from] %s at page %d -> new session %s (%d pages)',
@@ -918,6 +922,7 @@ def register_layout_routes(app, sessions, inject_token=None):
             return _export_excel_tables(session, session_id, data, progress_id)
 
         import pypdfium2 as _pdfium
+        from pdf.ocr_utils import _NATIVE_LOCK
         total_pages = len(session['pages'])
 
         # ── Process every page ────────────────────────────────────────────
@@ -933,47 +938,61 @@ def register_layout_routes(app, sessions, inject_token=None):
 
         for pidx, page_data in enumerate(session['pages']):
             set_progress(progress_id, pidx + 1, total_pages,
-                         f"{'Reading' if want_text else 'Rendering'} page "
-                         f"{pidx + 1} of {total_pages}…")
+                         'progress.reading_page' if want_text else 'progress.rendering_page')
             pdf_bytes = page_data['pdf_bytes']
-            doc  = _pdfium.PdfDocument(pdf_bytes)
-            page = doc[0]
-            pw   = page.get_width()
-            ph   = page.get_height()
+
+            # pdfium is not thread safe: a page rendering in the viewer while this
+            # runs can take the whole app down.  Hold the lock per page, and not
+            # across the OCR (which takes it itself for the part that needs it).
+            blocks = None
+            with _NATIVE_LOCK:
+                doc  = _pdfium.PdfDocument(pdf_bytes)
+                try:
+                    page = doc[0]
+                    pw, ph = page.get_width(), page.get_height()
+                    lines = None
+                    if want_text:
+                        try:
+                            lines = _extract_page_lines(page)
+                        except Exception:
+                            lines = None
+                    if lines is not None:
+                        # Native text page → editable text plus any embedded images
+                        try:
+                            imgs = _extract_page_images(page)
+                        except Exception:
+                            imgs = []
+                        blocks = [dict(kind='text', **ln) for ln in lines] + imgs
+                finally:
+                    page = None
+                    doc.close()
             page_sizes.append((pw, ph))
 
-            blocks = None
-            if want_text:
+            if want_text and blocks is None:
+                # No text layer → try OCR (scanned / image-only page)
                 try:
-                    lines = _extract_page_lines(page)
+                    ocr_lines = _ocr_page_lines(pdf_bytes)
                 except Exception:
-                    lines = None
-                if lines is not None:
-                    # Native text page → editable text plus any embedded images
-                    try:
-                        imgs = _extract_page_images(page)
-                    except Exception:
-                        imgs = []
-                    blocks = [dict(kind='text', **ln) for ln in lines] + imgs
-                else:
-                    # No text layer → try OCR (scanned / image-only page)
-                    try:
-                        ocr_lines = _ocr_page_lines(pdf_bytes)
-                    except Exception:
-                        ocr_lines = None
-                    if ocr_lines:
-                        blocks = [dict(kind='text', **ln) for ln in ocr_lines]
+                    ocr_lines = None
+                if ocr_lines:
+                    blocks = [dict(kind='text', **ln) for ln in ocr_lines]
             page_blocks.append(blocks)
 
             if blocks is None:
-                bmp = page.render(scale=scale)
-                img = bmp.to_pil().convert('RGB')
+                with _NATIVE_LOCK:
+                    doc = _pdfium.PdfDocument(pdf_bytes)
+                    try:
+                        # copy(): the picture must not share pdfium's memory once
+                        # the lock is gone.
+                        img = doc[0].render(scale=scale).to_pil().convert('RGB').copy()
+                    finally:
+                        doc.close()
                 page_images.append(img)
             else:
                 page_images.append(None)
 
         set_progress(progress_id, total_pages, total_pages,
-                     f"Building {'Word document' if fmt == 'word' else 'spreadsheet'}…")
+                     'progress.building_word' if fmt == 'word' else 'progress.building_sheet')
         out_buf = io.BytesIO()
 
         if fmt == 'word':

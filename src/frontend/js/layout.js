@@ -111,7 +111,7 @@ async function openFilesByPath(paths) {
       showToast(window.t('toast.added_pages', {count: data.pages.length}), 'success');
     }
     if (data.errors && data.errors.length > 0) {
-      setTimeout(() => showToast(window.t('toast.could_not_open') + data.errors[0], 'error'), 600);
+      setTimeout(() => showToast(window.t('toast.could_not_open') + errText(data.errors[0]), 'error'), 600);
     }
   } catch (err) {
     showToast(window.t('toast.open_failed'), 'error');
@@ -147,7 +147,7 @@ async function uploadFiles(files) {
       showToast(window.t('toast.added_pages', {count: data.pages.length}), 'success');
     }
     if (data.errors && data.errors.length > 0) {
-      setTimeout(() => showToast(window.t('toast.could_not_convert') + data.errors[0], 'error'), 600);
+      setTimeout(() => showToast(window.t('toast.could_not_open') + errText(data.errors[0]), 'error'), 600);
     }
   } catch (err) {
     showToast(window.t('toast.upload_failed'), 'error');
@@ -208,7 +208,7 @@ function renderGrid() {
       ondrop="onDrop(event, '${p.id}')"
       ondragend="onDragEnd(event)"
       oncontextmenu="showContextMenu(event, '${p.id}')">
-      <label class="page-select" title="Select page"
+      <label class="page-select" title="${window.t('ui.select_page', {n: i + 1})}"
         onclick="event.stopPropagation()"
         ondragstart="event.preventDefault();event.stopPropagation()">
         <input type="checkbox" ${selectedIds.has(p.id) ? 'checked' : ''}
@@ -217,12 +217,12 @@ function renderGrid() {
       <div class="page-thumbnail">
         <span class="page-index-badge">${i + 1}</span>
         ${p.thumbnail
-          ? `<img src="data:image/png;base64,${p.thumbnail}" alt="Page ${i+1}">`
+          ? `<img src="data:image/png;base64,${p.thumbnail}" alt="${window.t('ui.page_n', {n: i + 1})}">`
           : '<div class="loading-spinner"></div>'}
       </div>
       <div class="page-info">
         <div class="page-filename">${escHtml(p.filename)}</div>
-        <div class="page-number">p.${p.page_num}${p.total_pages > 1 ? ` of ${p.total_pages}` : ''}</div>
+        <div class="page-number">${p.total_pages > 1 ? window.t('ui.page_n_of', {n: p.page_num, total: p.total_pages}) : window.t('ui.page_n', {n: p.page_num})}</div>
       </div>
     </div>
   `).join('');
@@ -283,7 +283,8 @@ function updateSelectionUI() {
 }
 
 function escHtml(s) {
-  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
 
 // \u2500\u2500\u2500 Drag & Drop Reorder \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
@@ -602,18 +603,21 @@ function _layoutMarkSaved(isSubset) {
   if (typeof pwMarkSaved === 'function') pwMarkSaved(sessionId);
 }
 
-async function saveDocument() {
+// A strict subset is a different document, so it always asks where to go.
+async function saveDocument(saveAs) {
+  if (typeof _flushFF === 'function') await _flushFF();   // form values just typed
   if (!sessionId || selectedIds.size === 0) return;
   const ids       = pages.filter(p => selectedIds.has(p.id)).map(p => p.id);
   const isSubset  = ids.length !== pages.length;
   const suggested = isSubset ? suggestedSelectionFilename() : suggestedFilename();
   const label     = isSubset
-    ? `Saving ${ids.length} selected page${ids.length !== 1 ? 's' : ''}…`
-    : 'Saving PDF…';
+    ? window.t('ui.saving_selected', {count: ids.length})
+    : window.t('ui.saving_pdf');
 
   // Native app: OS save dialog defaulting to the document's source folder,
   // then write server-side to the chosen path.
-  const np = await nativePickSavePath(sessionId, suggested);
+  const np = (saveAs !== true && !isSubset && await knownSavePath(sessionId))
+    || await nativePickSavePath(sessionId, suggested);
   if (np !== undefined) {                 // native app
     if (!np) return;                      // dialog cancelled
     showLoading(label);
@@ -647,7 +651,9 @@ async function saveDocument() {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ session_id: sessionId, page_ids: ids })
       });
-      const blob = await blobRes.blob();
+      // Without this an error reply would be written out as the user's PDF.
+    if (!blobRes.ok) throw await resErr(blobRes);
+    const blob = await blobRes.blob();
       const writable = await handle.createWritable();
       await writable.write(blob);
       await writable.close();
@@ -668,6 +674,8 @@ async function saveDocument() {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({ session_id: sessionId, page_ids: ids })
     });
+    // Without this an error reply would be written out as the user's PDF.
+    if (!blobRes.ok) throw await resErr(blobRes);
     const blob = await blobRes.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1008,7 +1016,7 @@ document.addEventListener('keydown', e => {
 
 // The selection chip is built at runtime, so i18n's [data-i18n] sweep cannot
 // reach it — recompute it whenever the language changes.
-window.addEventListener('pw-lang-changed', () => updateSelectionUI());
+window.addEventListener('pw-lang-changed', () => { renderGrid(); updateSelectionUI(); });
 
 // ─── Init ─────────────────────────────────────────────────────────────
 renderGrid();
@@ -1094,7 +1102,7 @@ async function _loadLicenseText() {
     _licenseLoaded = true;
   } catch (e) {
     document.getElementById('license-text').textContent =
-      'Could not load the license text. A copy is included as LICENSE.txt in the application folder.';
+      window.t('ui.license_unavailable');
   }
 }
 
@@ -1323,7 +1331,7 @@ window.addEventListener('load', () => { setTimeout(_maybeShowWhatsNew, 2000); })
 
 async function openBundledFile(filename) {
   closeAbout();
-  showLoading('Opening ' + filename + '…');
+  showLoading(window.t('ui.opening_name', {name: filename}));
   try {
     const res = await apiFetch('/api/open_bundled_file', {
       method: 'POST',
@@ -1427,8 +1435,7 @@ async function doExport() {
     });
 
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || `Server error ${res.status}`);
+      throw await resErr(res);
     }
 
     const blob = await res.blob();
@@ -1476,7 +1483,7 @@ async function doExportExcelTables() {
                              probe: true, progress_id: jobId }),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `Server error ${res.status}`);
+    if (!res.ok) throw apiErr(data);
     if (data.no_tables || !data.count) {
       stopPoll(); hideLoading();
       showToast(window.t('toast.no_tables_found'), 'info');
@@ -1507,7 +1514,7 @@ async function doExportExcelTables() {
                                save_path: nativePath }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.error) throw new Error(data.error || `Server error ${res.status}`);
+      if (!res.ok || data.error) throw apiErr(data);
       showToast(window.t('toast.saved') + nativePath.split(/[\\/]/).pop(), 'success');
     } catch (e) {
       showToast(window.t('toast.export_failed') + e.message, 'error');
@@ -1536,8 +1543,7 @@ async function doExportExcelTables() {
       body: JSON.stringify({ session_id: sessionId, format: 'excel' }),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || `Server error ${res.status}`);
+      throw await resErr(res);
     }
     const blob = await res.blob();
     if (nativeHandle) {
@@ -1597,7 +1603,7 @@ async function applyHeaderFooter() {
   if (allEmpty) { hideHFModal(); return; }
 
   hideHFModal();
-  showLoading('Applying header/footer…');
+  showLoading(window.t('ui.applying_header_footer'));
   try {
     const res = await apiFetch('/api/header_footer', {
       method: 'POST',
@@ -1605,8 +1611,7 @@ async function applyHeaderFooter() {
       body: JSON.stringify(config),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || `Server error ${res.status}`);
+      throw await resErr(res);
     }
     const data = await res.json();
     if (data.updated) {
@@ -1616,7 +1621,11 @@ async function applyHeaderFooter() {
         if (pg && u.thumbnail) pg.thumbnail = u.thumbnail;
       });
       renderGrid();
-      showToast(window.t('toast.hf_applied_pages', {count: data.updated.length}), 'success');
+      if (typeof vRefreshHistory === 'function') vRefreshHistory(data);   // one Undo step
+      if (data.failed)
+        showToast(window.t('toast.hf_partial', {failed: data.failed}), 'error');
+      else
+        showToast(window.t('toast.hf_applied_pages', {count: data.updated.length}), 'success');
     }
   } catch (e) {
     showToast(window.t('toast.header_footer_failed') + e.message, 'error');
@@ -1698,7 +1707,7 @@ async function doInsertBlank() {
   }
 
   closeInsertBlankModal();
-  showLoading('Inserting blank page…');
+  showLoading(window.t('ui.inserting_blank'));
 
   try {
     const res  = await apiFetch('/api/insert_blank_page', {
@@ -1712,7 +1721,7 @@ async function doInsertBlank() {
       })
     });
     const data = await res.json();
-    if (!data.success) throw new Error(data.error || 'Insert failed');
+    if (!data.success) throw apiErr(data);
 
     _layoutDirty();
     // Splice the new page into the local array at the correct position

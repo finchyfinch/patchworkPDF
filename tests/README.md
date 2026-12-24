@@ -84,7 +84,7 @@ in `requirements.txt`.
 of `dom_stub.mjs`, a headless DOM that models only what the viewer reads: a
 scrollable `#canvas-area`, a `#canvas-column` whose children stack vertically
 (so `offsetTop` and heights behave), and inert stubs for every other element.
-`viewer_harness.mjs` loads `viewer-panel.js` into that context along with the
+`viewer_harness.mjs` loads `viewer-*.js` into that context along with the
 globals `shared.js` normally provides (and `editor.js` on request), and fakes
 the viewer's API calls — so the tests drive the actual code paths, not a copy of
 them.  Page blocks lay out at their canvas size, so a zoom really does change the

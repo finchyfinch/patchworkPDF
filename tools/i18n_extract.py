@@ -59,7 +59,11 @@ LABEL_TAGS = {
     "small", "strong", "b", "em", "i",
 }
 
-JS_FILES = ("shared.js", "layout.js", "viewer-panel.js", "editor.js")
+JS_FILES = ("shared.js", "layout.js", "diagnostics.js",
+            "viewer-tabs.js", "viewer-pages.js", "viewer-files.js",
+            "viewer-comments.js", "viewer-annotations.js", "viewer-print.js",
+            "viewer-select.js", "viewer-forms.js", "viewer-page-tools.js",
+            "viewer-boot.js")
 
 # High-signal, user-facing JS string patterns (report-only).
 JS_PATTERNS = [

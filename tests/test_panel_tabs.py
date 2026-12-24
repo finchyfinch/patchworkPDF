@@ -3,7 +3,7 @@
 v3.2 split the right panel into three tabs — Comment, Edit, Fill & Sign — by
 what a tool does to the document.  Two things record which tab a tool is on:
 where its button sits in viewer.html (inside `#rp-group-<tab>`), and
-`_TOOL_TAB` in viewer-panel.js, which decides which tab to bring forward when
+`_TOOL_TAB` in viewer-*.js, which decides which tab to bring forward when
 the tool is armed and which tools to put away when the user leaves a tab.
 
 If the two disagree, arming a tool shows a tab that does not contain it — the
@@ -17,6 +17,11 @@ import re
 import _bootstrap  # noqa: F401  (path setup)
 
 _ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src', 'frontend')
+
+
+def _viewer_js():
+    names = re.findall(r'<script src="/(viewer-[\w-]+\.js)">', _read('viewer.html'))
+    return '\n'.join(_read(os.path.join('js', n)) for n in names)
 
 
 def _read(name):
@@ -39,7 +44,7 @@ def _buttons_by_group():
 
 
 def _tool_tab_in_js():
-    js = _read(os.path.join('js', 'viewer-panel.js'))
+    js = _viewer_js()
     body = re.search(r'const _TOOL_TAB = \{(.*?)\};', js, re.S).group(1)
     return dict(re.findall(r"(\w+):\s*'(\w+)'", body))
 
@@ -57,7 +62,7 @@ def test_every_tool_is_on_a_tab():
 
 
 def test_the_tool_list_and_the_tab_map_name_the_same_tools():
-    js = _read(os.path.join('js', 'viewer-panel.js'))
+    js = _viewer_js()
     ids = re.search(r'const _TOOL_IDS = \[(.*?)\];', js, re.S).group(1)
     assert set(re.findall(r"'(\w+)'", ids)) == set(_tool_tab_in_js())
 

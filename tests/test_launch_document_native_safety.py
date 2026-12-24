@@ -22,9 +22,11 @@ import threading
 import _bootstrap  # noqa: F401  (path setup)
 
 import pytest
+from PIL import Image
 
 import entry
 from pdf import pdf_core
+from pdf import open_pdf  # noqa: E402
 from pdf.ocr_utils import _NATIVE_LOCK
 from bootstrap import single_instance
 
@@ -90,8 +92,9 @@ def spy_pdfium(monkeypatch):
 
     def fake_thumb(doc, i, width=200):
         _SpyDoc.seen.append(('render', _held()))
-        return 'thumb'
-    monkeypatch.setattr(pdf_core, '_render_thumbnail_from_doc', fake_thumb)
+        return Image.new('RGB', (2, 2))
+    for module in (pdf_core, open_pdf):
+        monkeypatch.setattr(module, '_thumbnail_image', fake_thumb)
     return _SpyDoc.seen
 
 
@@ -99,7 +102,7 @@ def test_preload_holds_the_lock_for_every_pdfium_call(spy_pdfium):
     sid = 'native-lock-test'
     pdf_core.sessions[sid] = {'pages': [], 'first_file_path': FIXTURE, 'comments': {}}
     try:
-        pdf_core._preload_file(FIXTURE, sid)
+        open_pdf._preload_file(FIXTURE, sid)
         assert pdf_core.sessions[sid]['pages'], 'the fixture should load'
     finally:
         pdf_core.sessions.pop(sid, None)
@@ -108,6 +111,39 @@ def test_preload_holds_the_lock_for_every_pdfium_call(spy_pdfium):
     assert all(held for _, held in spy_pdfium), (
         f'every pdfium call in _preload_file must hold _NATIVE_LOCK: {spy_pdfium}')
     assert not _held(), 'and release it afterwards'
+
+
+def _threads_that_draw(monkeypatch, on_worker):
+    drew = set()
+    real = open_pdf._thumbnail_image
+
+    def spy(*a, **k):
+        drew.add(threading.current_thread())
+        assert _held()
+        return real(*a, **k)
+    monkeypatch.setattr(open_pdf, '_thumbnail_image', spy)
+    session = {'pages': [], 'first_file_path': FIXTURE}
+    pdf_core.sessions['thumb-threads'] = session
+    try:
+        if on_worker:
+            t = threading.Thread(target=open_pdf._preload_file, args=(FIXTURE, 'thumb-threads'))
+            t.start()
+            t.join(30)
+        else:
+            open_pdf._preload_file(FIXTURE, 'thumb-threads')
+    finally:
+        pdf_core.sessions.pop('thumb-threads', None)
+    assert session['pages'] and all(p['thumbnail'] for p in session['pages'])
+    return drew
+
+
+def test_the_launch_document_draws_its_thumbnails_on_the_main_thread(monkeypatch):
+    assert _threads_that_draw(monkeypatch, False) == {threading.main_thread()}
+
+
+def test_later_documents_draw_them_beside_the_split(monkeypatch):
+    drew = _threads_that_draw(monkeypatch, True)
+    assert len(drew) == 1 and drew.pop().name.startswith('pw-thumbs')
 
 
 def test_render_page_thumbnail_takes_the_lock_itself(spy_pdfium):

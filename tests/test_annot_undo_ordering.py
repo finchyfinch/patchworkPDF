@@ -34,7 +34,6 @@ import _bootstrap  # noqa: F401  (path setup)
 import pytest
 
 import entry
-from routes import viewer as V
 
 
 # ── fixtures ─────────────────────────────────────────────────────────────────

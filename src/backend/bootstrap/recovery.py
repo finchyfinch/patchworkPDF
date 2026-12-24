@@ -16,6 +16,7 @@
 #   • Encrypted / password-protected sessions are skipped entirely, so decrypted
 #     plaintext never lands on disk.
 import os
+import re
 import io
 import json
 import time
@@ -39,6 +40,14 @@ _MANIFEST        = 'manifest.json'
 _lock  = threading.Lock()
 _dirty = {}
 _wake  = threading.Event()
+
+# Held for every change to the store on disk, and always taken BEFORE _lock.
+# The writer copies a session's state first and writes it afterwards; without the
+# generation check a Save in between deleted the snapshot and the writer then put
+# it back, offering "unsaved work" for a document that had been saved.
+_io_lock = threading.RLock()
+_gen     = {}          # rec_id -> bumped whenever its snapshot is dropped
+_epoch   = 0           # bumped when all of them are
 _started = False
 
 
@@ -52,9 +61,16 @@ def _root():
     return d
 
 
+# Ids reach this module from the page (/api/recovery/clear and /restore), and
+# _purge deletes the folder they name: one plain folder name, nothing else.
+_REC_ID = re.compile(r'[A-Za-z0-9_-]{1,64}')
+
+
 def _doc_dir(rec_id):
+    if not isinstance(rec_id, str) or not _REC_ID.fullmatch(rec_id):
+        return None
     r = _root()
-    return os.path.join(r, rec_id) if (r and rec_id) else None
+    return os.path.join(r, rec_id) if r else None
 
 
 def _page_file(page_id):
@@ -133,12 +149,15 @@ def clear(session):
     is kept so later edits reuse the same directory rather than orphaning one."""
     if not session:
         return
-    with _lock:
-        _dirty.pop(id(session), None)
-        session['_rec_dirty'] = set()
-        rid = session.get('_rec_id')
-    if rid:
-        _purge(rid)
+    with _io_lock:
+        with _lock:
+            _dirty.pop(id(session), None)
+            session['_rec_dirty'] = set()
+            rid = session.get('_rec_id')
+            if rid:
+                _gen[rid] = _gen.get(rid, 0) + 1
+        if rid:
+            _remove(rid)
 
 
 def has_pending(session):
@@ -171,16 +190,28 @@ def purge_all():
     the crash guard only needs to survive an ABNORMAL exit).  Also drops any
     pending in-memory dirty flags so the background writer can't re-materialise a
     snapshot after the wipe."""
-    with _lock:
-        _dirty.clear()
-    r = _root()
-    if not r or not os.path.isdir(r):
-        return
-    for rec_id in os.listdir(r):
-        _purge(rec_id)
+    global _epoch
+    with _io_lock:
+        with _lock:
+            _dirty.clear()
+            _epoch += 1
+        r = _root()
+        if not r or not os.path.isdir(r):
+            return
+        for rec_id in os.listdir(r):
+            _remove(rec_id)
 
 
 def _purge(rec_id):
+    if not _doc_dir(rec_id):
+        return
+    with _io_lock:
+        with _lock:
+            _gen[rec_id] = _gen.get(rec_id, 0) + 1
+        _remove(rec_id)
+
+
+def _remove(rec_id):
     d = _doc_dir(rec_id)
     if d and os.path.isdir(d):
         shutil.rmtree(d, ignore_errors=True)
@@ -207,20 +238,29 @@ def start():
 
 def flush_all():
     """Synchronously flush every pending session (clean-shutdown safety net)."""
-    with _lock:
-        jobs = []
-        for sess in _dirty.values():
-            ds = sess.get('_rec_dirty')
-            sess['_rec_dirty'] = set()
-            jobs.append(_snapshot(sess, ds))
-        _dirty.clear()
-    for snap in jobs:
-        if not snap:
-            continue
-        try:
-            _flush(snap)
-        except Exception as e:
-            logger.warning(f'recovery: flush_all failed: {e}')
+    _write_pending()
+
+
+def _write_pending():
+    """Write every pending session, one at a time.  Picking a session up and
+    writing it is ONE step under _io_lock: with a gap between them, a second
+    caller (the exit flush, while the writer is busy) found nothing pending and
+    returned before the write, or had its newer state overwritten by an older."""
+    while True:
+        with _io_lock:
+            with _lock:
+                if not _dirty:
+                    return
+                sess = _dirty.pop(next(iter(_dirty)))
+                ds = sess.get('_rec_dirty')
+                sess['_rec_dirty'] = set()
+                snap = _snapshot(sess, ds)
+            if not snap:
+                continue
+            try:
+                _flush(snap)
+            except Exception as e:
+                logger.warning(f'recovery: flush failed: {e}')
 
 
 def _run():
@@ -228,20 +268,7 @@ def _run():
         _wake.wait()
         time.sleep(_DEBOUNCE_SEC)          # coalesce a burst of edits
         _wake.clear()
-        with _lock:
-            jobs = []
-            for sess in _dirty.values():
-                ds = sess.get('_rec_dirty')
-                sess['_rec_dirty'] = set()
-                jobs.append(_snapshot(sess, ds))
-            _dirty.clear()
-        for snap in jobs:
-            if not snap:
-                continue
-            try:
-                _flush(snap)
-            except Exception as e:
-                logger.warning(f'recovery: flush failed: {e}')
+        _write_pending()
         try:
             _enforce_cap()
         except Exception as e:
@@ -295,6 +322,7 @@ def _snapshot(session, dirty_ids):
             extra[k] = None
     return {
         'rec_id':      rec_id,
+        'gen':         (_epoch, _gen.get(rec_id, 0)),
         'source_path': session.get('first_file_path'),
         'pages':       snap_pages,
         'comments':    extra['comments'],
@@ -304,6 +332,16 @@ def _snapshot(session, dirty_ids):
 
 
 def _flush(snap):
+    with _io_lock:
+        _flush_locked(snap)
+
+
+def _flush_locked(snap):
+    if 'gen' in snap:
+        with _lock:
+            stale = snap['gen'] != (_epoch, _gen.get(snap['rec_id'], 0))
+        if stale:
+            return                      # saved or discarded since it was taken
     if 'purge' in snap:
         _purge(snap['purge'])
         return

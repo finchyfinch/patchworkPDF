@@ -20,7 +20,7 @@ import _bootstrap  # noqa: F401  (path setup)
 import pytest
 
 import entry
-from routes import viewer as V
+from pdf import annot_read  # noqa: E402
 
 
 def _blank_page():
@@ -84,7 +84,7 @@ def _populate(client, sid):
 
 def test_every_review_markup_is_listed_in_page_order(client, session):
     _populate(client, session)
-    anns = V._get_annotations(_page(session))
+    anns = annot_read._get_annotations(_page(session))
     assert [a['subtype'] for a in anns] == [
         'Square', 'Text', 'FreeText', 'Line', 'Highlight', 'FreeText']
     assert [a['markup'] for a in anns] == [True, False, True, True, True, False]
@@ -92,23 +92,23 @@ def test_every_review_markup_is_listed_in_page_order(client, session):
 
 def test_only_comments_carry_a_comment_index(client, session):
     _populate(client, session)
-    anns = V._get_annotations(_page(session))
+    anns = annot_read._get_annotations(_page(session))
     assert [a['idx'] for a in anns] == [None, 0, None, None, None, 1]
 
 
 def test_a_double_headed_line_is_reported_as_such(client, session):
     _populate(client, session)
-    line = [a for a in V._get_annotations(_page(session)) if a['subtype'] == 'Line'][0]
+    line = [a for a in annot_read._get_annotations(_page(session)) if a['subtype'] == 'Line'][0]
     assert line['kind'] == 'darrow'
 
 
 def test_the_popup_edits_the_comment_it_was_opened_on(client, session):
     _populate(client, session)
-    second = [a for a in V._get_annotations(_page(session)) if a['idx'] == 1][0]
+    second = [a for a in annot_read._get_annotations(_page(session)) if a['idx'] == 1][0]
     _post(client, '/api/viewer/update_annotation',
           {'session_id': session, 'page_id': 'pg1', 'annot_idx': second['idx'],
            'text': 'second comment, edited', 'author': 'GF'})
-    texts = [a['text'] for a in V._get_annotations(_page(session))]
+    texts = [a['text'] for a in annot_read._get_annotations(_page(session))]
     assert texts[5] == 'second comment, edited'
     assert texts[1] == 'first comment', 'the edit landed on the wrong comment'
     assert texts[2] == 'typed on the page'
@@ -119,7 +119,7 @@ def test_the_popup_deletes_the_comment_it_was_opened_on(client, session):
     _post(client, '/api/viewer/update_annotation',
           {'session_id': session, 'page_id': 'pg1', 'annot_idx': 1,
            'delete': True})
-    anns = V._get_annotations(_page(session))
+    anns = annot_read._get_annotations(_page(session))
     assert [a['subtype'] for a in anns] == [
         'Square', 'Text', 'FreeText', 'Line', 'Highlight']
     assert anns[1]['text'] == 'first comment'
@@ -131,7 +131,7 @@ def test_inserted_images_and_signatures_are_not_listed(client, session):
            'HwAFBQIAX8jx0gAAAABJRU5ErkJggg==')
     _add(client, session, subtype='Stamp', rect=[50, 50, 150, 150],
          image='data:image/png;base64,' + png)
-    assert V._get_annotations(_page(session)) == []
+    assert annot_read._get_annotations(_page(session)) == []
 
 
 if __name__ == '__main__':

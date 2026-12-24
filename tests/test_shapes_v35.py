@@ -19,7 +19,7 @@ import pypdf
 import pytest
 
 import entry
-from routes import viewer as V
+from pdf import annot_read  # noqa: E402
 
 
 def _page_bytes(rotate=0):
@@ -112,7 +112,7 @@ def test_each_line_end_is_written_and_drawn(client, sid, end, name):
     img, H = _render(_bytes(sid))
     assert _red(img, H, 2, 294, 393, 306, 407) > 0.12, 'something drawn at the end'
     assert _red(img, H, 2, 94, 393, 99, 407) < 0.02, 'nothing at the plain start'
-    (info,) = V._get_editable_annotations(_bytes(sid))
+    (info,) = annot_read._get_editable_annotations(_bytes(sid))
     assert info['tool'] == 'line' and info['line_ends'] == ['none', end]
 
 
@@ -132,7 +132,7 @@ def test_old_arrow_flags_still_work(client, sid):
 
 def test_start_only_arrow_lifts_with_its_ends_unflipped(client, sid):
     _add(client, sid, subtype='Line', line=[100, 400, 300, 400], line_ends=['open', 'none'])
-    (info,) = V._get_editable_annotations(_bytes(sid))
+    (info,) = annot_read._get_editable_annotations(_bytes(sid))
     assert info['line'] == [100, 400, 300, 400]
     assert info['line_ends'] == ['open', 'none']
 
@@ -147,7 +147,7 @@ def test_polygon_round_trips_with_fill(client, sid):
     (a,) = _annots(sid)
     assert a['/Subtype'] == '/Polygon' and '/IT' not in a
     assert [float(v) for v in a['/Vertices']] == TRI
-    (info,) = V._get_editable_annotations(_bytes(sid))
+    (info,) = annot_read._get_editable_annotations(_bytes(sid))
     assert info['tool'] == 'polygon' and info['closed'] is True
     assert info['vertices'] == TRI and info['fill_color'] == [1, 1, 0]
     img, H = _render(_bytes(sid))
@@ -160,7 +160,7 @@ def test_polyline_with_ends(client, sid):
          line_ends=['none', 'closed'])
     (a,) = _annots(sid)
     assert a['/Subtype'] == '/PolyLine'
-    (info,) = V._get_editable_annotations(_bytes(sid))
+    (info,) = annot_read._get_editable_annotations(_bytes(sid))
     assert info['tool'] == 'polygon' and info['closed'] is False
     assert info['line_ends'] == ['none', 'closed']
     img, H = _render(_bytes(sid))
@@ -178,7 +178,7 @@ def test_cloud_bumps_face_outward_either_way_round(client, sid, verts):
     below = _red(img, H, 2, 130, 391, 270, 399)
     above = _red(img, H, 2, 130, 403, 270, 411)
     assert below > above + 0.03, f'bumps outside the shape (below {below:.3f}, above {above:.3f})'
-    (info,) = V._get_editable_annotations(_bytes(sid))
+    (info,) = annot_read._get_editable_annotations(_bytes(sid))
     assert info['tool'] == 'polygon' and info['border_style'] == 'cloud'
 
 
@@ -186,7 +186,7 @@ def test_rectangle_cloud_style_is_the_old_cloud(client, sid):
     _add(client, sid, subtype='Square', rect=[100, 400, 300, 500], border_style='cloud')
     (a,) = _annots(sid)
     assert a['/Subtype'] == '/Polygon' and a['/IT'] == '/PolygonCloud'
-    (info,) = V._get_editable_annotations(_bytes(sid))
+    (info,) = annot_read._get_editable_annotations(_bytes(sid))
     assert info['tool'] == 'rect' and info['border_style'] == 'cloud'
     assert info['rect'] == [100, 400, 300, 500]
 
@@ -207,7 +207,7 @@ def test_pen_strokes_round_trip_and_draw(client, sid):
     (a,) = _annots(sid)
     assert a['/Subtype'] == '/Ink'
     assert [[float(v) for v in st] for st in a['/InkList']] == [STROKE, [400, 300, 420, 340]]
-    (info,) = V._get_editable_annotations(_bytes(sid))
+    (info,) = annot_read._get_editable_annotations(_bytes(sid))
     assert info['tool'] == 'pen' and info['highlighter'] is False
     assert info['strokes'][0] == STROKE
     img, H = _render(_bytes(sid))
@@ -220,7 +220,7 @@ def test_highlighter_is_translucent_and_listed_as_such(client, sid):
     (a,) = _annots(sid)
     assert float(a['/CA']) == pytest.approx(0.35)
     assert data['annotations'][0]['kind'] == 'highlighter'
-    (info,) = V._get_editable_annotations(_bytes(sid))
+    (info,) = annot_read._get_editable_annotations(_bytes(sid))
     assert info['highlighter'] is True
 
 
@@ -231,7 +231,7 @@ def test_vertices_and_strokes_round_trip_on_a_rotated_page(client):
     try:
         _add(client, s, subtype='Polygon', vertices=TRI)
         _add(client, s, subtype='Ink', ink=[STROKE])
-        poly, ink = V._get_editable_annotations(_bytes(s))
+        poly, ink = annot_read._get_editable_annotations(_bytes(s))
         assert [round(v, 3) for v in poly['vertices']] == TRI
         assert [round(v, 3) for v in ink['strokes'][0]] == STROKE
         img, H = _render(_bytes(s))

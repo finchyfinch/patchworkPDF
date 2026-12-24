@@ -34,7 +34,11 @@ APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOCALES = os.path.join(APP_DIR, "locales")
 # Frontend JS moved under src/frontend/js/ (v2.15 reorg).
 JS_DIR = os.path.join(APP_DIR, "src", "frontend", "js")
-JS_FILES = ("shared.js", "layout.js", "viewer-panel.js", "editor.js")
+JS_FILES = ("shared.js", "layout.js", "diagnostics.js",
+            "viewer-tabs.js", "viewer-pages.js", "viewer-files.js",
+            "viewer-comments.js", "viewer-annotations.js", "viewer-print.js",
+            "viewer-select.js", "viewer-forms.js", "viewer-page-tools.js",
+            "viewer-boot.js")
 
 # showToast(  <quote> ...(escaped)... <quote>
 CALL = re.compile(r"""showToast\(\s*(['"])((?:\\.|(?!\1).)*)\1""")

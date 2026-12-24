@@ -99,7 +99,7 @@ python setup.py build
 | `viewer.css` | Application stylesheet |
 | `shared.js` | Shared JS utilities |
 | `layout.js` | Layout/panel JS |
-| `viewer-panel.js` | Viewer panel JS |
+| `viewer-*.js` | Viewer panel JS |
 | `editor.js` | Editor JS |
 | `assets/icon.ico` | Application icon |
 | `docs/changelog.docx` | Bundled changelog (opened via Help menu) |
@@ -121,7 +121,7 @@ required — just unzip and run the executable.
 - [ ] `viewer.css`
 - [ ] `shared.js`
 - [ ] `layout.js`
-- [ ] `viewer-panel.js`
+- [ ] `viewer-*.js`
 - [ ] `editor.js`
 - [ ] `assets/icon.ico`
 - [ ] `version.json`
@@ -158,8 +158,8 @@ python src/backend/entry.py path/to/document.pdf
 | Path | Purpose |
 |------|---------|
 | `src/backend/entry.py` | Flask app, API routes, main entry point |
-| `src/backend/routes/` | Flask feature routes (`viewer.py`, `editor.py`, `layout.py`) |
-| `src/backend/pdf/` | PDF domain logic (`pdf_core.py`, `form_utils.py`, `ocr_utils.py`) |
+| `src/backend/routes/` | Flask feature routes (`documents.py`, `viewer*.py`, `editor.py`, `layout.py`) |
+| `src/backend/pdf/` | PDF domain logic (`pdf_core.py`, `open_pdf.py`, `save_pdf.py`, `page_search.py`, ...) |
 | `src/backend/bootstrap/` | Startup & lifecycle (logging, splash, single-instance, recovery, boot timing) |
 | `src/backend/platform_io/` | OS integration & paths (`platform_paths.py`, `win_chrome.py`, `font_assets.py`) |
 | `src/backend/i18n/` | Server-side localization (`i18n_py.py`) |
@@ -168,7 +168,7 @@ python src/backend/entry.py path/to/document.pdf
 | `src/frontend/css/viewer.css` | Application stylesheet |
 | `src/frontend/js/shared.js` | Shared JS utilities |
 | `src/frontend/js/layout.js` | Layout/panel JS |
-| `src/frontend/js/viewer-panel.js` | Viewer panel JS |
+| `src/frontend/js/viewer-*.js` | Viewer panel JS |
 | `src/frontend/js/editor.js` | Editor JS |
 | `setup.py` | cx_Freeze build config (cross-platform) |
 | `packaging/win/installer.iss` | Inno Setup installer script |

@@ -1,8 +1,8 @@
-/* Loads the real src/frontend/js/viewer-panel.js into a Node vm context on top
+/* Loads the real src/frontend/js/viewer-*.js into a Node vm context on top
  * of the headless DOM in dom_stub.mjs, so tests can drive the actual tab /
  * scroll code rather than a copy of it.
  *
- * viewer-panel.js is a plain <script> (no modules): its top-level `let`s land
+ * viewer-*.js is a plain <script> (no modules): its top-level `let`s land
  * in the context's lexical scope, where a follow-up script can read and write
  * them — the same sharing the browser gives it with shared.js.  The globals it
  * expects from shared.js are declared in the prelude below.
@@ -15,7 +15,9 @@ import { makeDocument } from './dom_stub.mjs';
 
 const HERE     = path.dirname(fileURLToPath(import.meta.url));
 const SRC_JS    = path.resolve(HERE, '..', '..', 'src', 'frontend', 'js');
-const VIEWER_JS = path.join(SRC_JS, 'viewer-panel.js');
+// The viewer's scripts, in the order viewer.html loads them.
+const VIEWER_JS = [...fs.readFileSync(path.join(SRC_JS, '..', 'viewer.html'), 'utf8')
+  .matchAll(/<script src="\/(viewer-[\w-]+\.js)">/g)].map(m => m[1]);
 const SHARED_JS = path.join(SRC_JS, 'shared.js');
 const LAYOUT_JS = path.join(SRC_JS, 'layout.js');
 
@@ -176,7 +178,10 @@ export function loadViewer(docs, opts) {
     let currentPageId = '';
     let pageW = 0, pageH = 0, renderScale = 1.5, zoomLevel = 1.0;
     function isNativeApp() { return false; }
-    function apiErr(d) { return new Error((d && d.error) || 'error'); }
+    function knownSavePath() { return Promise.resolve(null); }
+    function errText(d) { return (d && d.error) || 'error'; }
+    function apiErr(d) { return new Error(errText(d)); }
+    async function resErr(res) { return apiErr(await res.json().catch(() => null)); }
     function showConfirm() { return Promise.resolve(true); }
     function _setActivePanel() {}
     // Mirrors shared.js: one doc-dirty flag plus a registry of extra checks, so
@@ -215,7 +220,9 @@ export function loadViewer(docs, opts) {
   if (opts && opts.layout) {
     vm.runInContext(fs.readFileSync(LAYOUT_JS, 'utf8'), ctx, { filename: 'layout.js' });
   }
-  vm.runInContext(fs.readFileSync(VIEWER_JS, 'utf8'), ctx, { filename: 'viewer-panel.js' });
+  for (const name of VIEWER_JS) {
+    vm.runInContext(fs.readFileSync(path.join(SRC_JS, name), 'utf8'), ctx, { filename: name });
+  }
 
   const api = {
     ctx, doc, area, column, thumbs, edArea, edCanvas, calls, bridge,

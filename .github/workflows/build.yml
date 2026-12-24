@@ -21,16 +21,22 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version-file: .python-version
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements.txt -c constraints.txt pytest
       # The OCR language packs are tracked binaries that setup.py copies into the
       # build. Gate on them: without this the build still succeeds and quietly
       # produces an artifact that can only OCR in English.
       - name: Verify OCR language data
         run: python tools/fetch_tessdata.py --verify
+      - name: Check package versions
+        run: python tools/check_deps.py
+      # The same gate build_installer.bat has: Windows was the one platform whose
+      # CI build ran no tests.
+      - name: Run regression tests
+        run: python tools/run_tests.py --quiet
       - name: Build
         run: python setup.py build
       - uses: actions/upload-artifact@v4
@@ -54,11 +60,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version-file: .python-version
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest
+          pip install -r requirements.txt -c constraints.txt pytest
       - name: Verify OCR language data
         run: python tools/fetch_tessdata.py --verify
       - name: Build .app + .dmg

@@ -181,7 +181,15 @@
   // (skipping a second fetch when the active language *is* English), then
   // translate as soon as the DOM exists.
   current = pickInitialLang();
-  persistServer(current);   // sync lang.txt with the active language on load
+  // Sync lang.txt with the active language — once the page is parsed: apiFetch
+  // (which carries the token) is injected at the end of <head>, after this
+  // script, and the bare fetch used before that was always refused (403), so
+  // the first run's language was never saved.
+  if (!(window.PW_PREFS && window.PW_PREFS.lang === current)) {
+    if (document.readyState === 'loading')
+      document.addEventListener('DOMContentLoaded', function () { persistServer(current); });
+    else persistServer(current);
+  }
   window.I18N.ready = loadDict(FALLBACK).then(function (en) {
     fallback = en || {};
     return current === FALLBACK ? fallback : loadDict(current);

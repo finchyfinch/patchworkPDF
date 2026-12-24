@@ -20,7 +20,7 @@ import _bootstrap  # noqa: F401  (path setup)
 import pypdf
 from pypdf.generic import NameObject, NumberObject
 
-from routes.viewer import _raw_rect_to_display, _display_rect_to_raw
+from pdf.page_geometry import _raw_rect_to_display, _display_rect_to_raw
 from pdf.pdf_core import _page_dimensions, _page_rotate, _rotated_dims
 
 _W, _H = 600.0, 800.0

@@ -743,11 +743,11 @@ def _auto_ocr_scale(page_w_pt, page_h_pt):
 # force-OCR).  Callbacks take (current, total, label) to match set_progress.
 OCR_PROGRESS_STAGES = 5
 
-OCR_STAGE_RENDER    = (1, 'Rendering page…')
-OCR_STAGE_PREP      = (2, 'Preparing image…')
-OCR_STAGE_PASS1     = (3, 'Recognising text (pass 1 of 2)…')
-OCR_STAGE_PASS2     = (4, 'Recognising text (pass 2 of 2)…')
-OCR_STAGE_FINALISE  = (5, 'Finalising text…')
+OCR_STAGE_RENDER    = (1, 'progress.ocr_render')
+OCR_STAGE_PREP      = (2, 'progress.ocr_prep')
+OCR_STAGE_PASS1     = (3, 'progress.ocr_pass1')
+OCR_STAGE_PASS2     = (4, 'progress.ocr_pass2')
+OCR_STAGE_FINALISE  = (5, 'progress.ocr_finalise')
 
 
 def run_two_passes(ocr_img, lang, cfg, progress_cb=None):
@@ -979,13 +979,17 @@ def ocr_page_words(pdf_bytes, scale=None, progress_cb=None):
         _pypdf_local = None
 
     try:
-        doc  = _pdfium.PdfDocument(pdf_bytes)
-        page = doc[0]
+        # pdfium only under the lock (reentrant), and released before the slow
+        # part: Tesseract is a separate process and needs none of it.
+        with _NATIVE_LOCK:
+            doc = _pdfium.PdfDocument(pdf_bytes)
+            try:
+                _raw_W, _raw_H = doc[0].get_size()
+            finally:
+                doc.close()
 
         # ── Get rotation & raw mediabox dimensions from pypdf ─────────────────
         _rotate = 0
-        _raw_W  = page.get_width()
-        _raw_H  = page.get_height()
         _mb_W, _mb_H = _raw_W, _raw_H
         _off_x = _off_y = 0.0
         if _pypdf_local is not None:
@@ -1009,8 +1013,12 @@ def ocr_page_words(pdf_bytes, scale=None, progress_cb=None):
 
         # ── Render page to PIL image ──────────────────────────────────────────
         report_ocr_progress(progress_cb, OCR_STAGE_RENDER)
-        bmp = page.render(scale=scale)
-        img = bmp.to_pil()
+        with _NATIVE_LOCK:
+            doc = _pdfium.PdfDocument(pdf_bytes)
+            try:
+                img = doc[0].render(scale=scale).to_pil().copy()
+            finally:
+                doc.close()
 
         # ── Preprocess (grayscale, contrast, denoise, deskew) ─────────────────
         # OCR runs on the cleaned image; deskew rotates it, so we map word boxes

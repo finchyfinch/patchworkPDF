@@ -110,6 +110,8 @@ def _deep_bytes(obj, _depth=0, _seen=None):
         return len(obj)
     if isinstance(obj, str):
         return len(obj)
+    if callable(getattr(obj, 'size', None)):      # page_search.SearchIndex
+        return obj.size()
     if isinstance(obj, dict):
         _seen.add(id(obj))
         return sum(_deep_bytes(v, _depth + 1, _seen) for k, v in obj.items()

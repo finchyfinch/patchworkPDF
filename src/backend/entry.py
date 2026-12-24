@@ -13,6 +13,7 @@ import logging
 import json as _json_mod
 import hashlib
 import re as _re
+from urllib.parse import urlsplit
 
 # ── One BLAS thread — must be set before numpy is first imported ──────────────
 # numpy's bundled OpenBLAS spawns a worker thread per CPU core at import and
@@ -62,8 +63,11 @@ from flask import Flask, request, jsonify, send_file, abort, make_response
 from werkzeug.exceptions import HTTPException
 from routes.editor import register_editor_routes, start_heavy_init_background
 from routes.viewer import register_viewer_routes
-from pdf.pdf_core import (sessions, LAST_DIR, get_save_dir, _preload_file,
-                      _mru_record, register_core_routes)
+from services import error_text as _error_text
+from pdf import pdf_core as _pdf_core
+from pdf.pdf_core import sessions, LAST_DIR, get_save_dir, _mru_record
+from pdf.open_pdf import _preload_file
+from routes.documents import register_core_routes
 from routes.layout import register_layout_routes
 from bootstrap import recovery as _recovery
 _boot.mark('heavy imports loaded (flask, pypdf, editor, viewer, ...)')
@@ -1128,7 +1132,7 @@ _RATE_WINDOW = 10       # seconds
 # "Unexpected token '<', "<!doctype"..." render error mid-scroll.
 #
 # Two things stop that recurring: the client now bounds its own in-flight
-# renders (see _renderQueue in viewer-panel.js) so the burst is much smaller,
+# renders (see _renderQueue in viewer-*.js) so the burst is much smaller,
 # and everything below still answers in JSON (see _json_http_errors) with a
 # Retry-After that apiFetch honours instead of erroring.
 _RATE_LIMIT  = 1200
@@ -1169,8 +1173,29 @@ def _check_origin():
     origin = request.headers.get('Origin') or request.headers.get('Referer', '')
     if not origin:
         return                          # no header to check → the token decides
-    if not (origin.startswith('http://127.0.0.1:') or
-            origin.startswith('http://localhost:')):
+    try:
+        parts = urlsplit(origin)
+        ours = parts.scheme == 'http' and parts.hostname in _LOCAL_HOSTS
+    except ValueError:
+        ours = False
+    if not ours:
+        abort(403)
+
+
+# The names this server answers to.  A web page can point its OWN domain name at
+# 127.0.0.1 (DNS rebinding); the browser then treats this server as that page's
+# origin and would let it read '/', which carries the app token.  Such a request
+# still says the foreign name in its Host header, so refuse any name but ours —
+# on every path, not just /api/.
+_LOCAL_HOSTS = {'127.0.0.1', 'localhost'}
+
+
+def _check_host():
+    try:
+        name = urlsplit('//' + (request.headers.get('Host') or '')).hostname
+    except ValueError:
+        name = None
+    if name not in _LOCAL_HOSTS:
         abort(403)
 
 
@@ -1224,7 +1249,8 @@ def _json_http_errors(e):
 
 @app.before_request
 def _security():
-    """Apply rate-limit + origin + token checks to all API routes."""
+    """Host check on everything; rate-limit + origin + token on API routes."""
+    _check_host()
     if not request.path.startswith('/api/'):
         return                          # static pages don't need these checks
     _rate_limit()
@@ -1277,6 +1303,9 @@ _NO_STORE_TYPES = ('text/html', 'text/css', 'application/javascript',
                    'application/json', 'text/plain')
 
 
+_error_text.install(app)         # every API error leaves with a translation key
+
+
 @app.after_request
 def _security_headers(resp):
     """Attach CSP + defensive headers to every response (harmless on API/JSON)."""
@@ -1308,7 +1337,11 @@ function apiFetch(u, o) {
   o.headers = Object.assign({"X-App-Token": window.APP_TOKEN || ""}, o.headers || {});
   var attempt = 0;
   function go() {
-    return fetch(u, o).then(function (res) {
+    return fetch(u, o).catch(function (e) {
+      // The browser's own words for "no answer" are English and mention fetch.
+      if (!window.t || (e && e.name === "AbortError")) throw e;
+      throw new Error(window.t("err.no_answer"));
+    }).then(function (res) {
       if (res.status !== 429 || attempt >= window.API_RETRY_MAX) return res;
       attempt++;
       // Retry-After is whole seconds; fall back to a short exponential backoff.
@@ -1622,9 +1655,16 @@ def layout_js():
         return send_file(path, mimetype='application/javascript')
     return '', 404
 
-@app.route('/viewer-panel.js')
-def viewer_panel_js():
-    path = os.path.join(FRONTEND_JS_DIR, 'viewer-panel.js')
+# The viewer's scripts, in the order viewer.html loads them.
+VIEWER_SCRIPTS = ('viewer-tabs', 'viewer-pages', 'viewer-files',
+                  'viewer-comments', 'viewer-annotations', 'viewer-print',
+                  'viewer-select', 'viewer-forms', 'viewer-page-tools',
+                  'viewer-boot')
+
+
+@app.route('/<any(%s):name>.js' % ', '.join(f'"{n}"' for n in VIEWER_SCRIPTS))
+def viewer_script(name):
+    path = os.path.join(FRONTEND_JS_DIR, name + '.js')
     if os.path.isfile(path):
         return send_file(path, mimetype='application/javascript')
     return '', 404
@@ -1736,6 +1776,7 @@ def license_status():
 
 @app.route('/api/accept_license', methods=['POST'])
 def accept_license():
+    first_run = not os.path.isfile(_license_state_file())
     version = ''
     try:
         with open(os.path.join(APP_DIR, 'version.json'), 'r', encoding='utf-8') as f:
@@ -1747,6 +1788,10 @@ def accept_license():
             _json.dump({'accepted': True, 'version': version,
                         'when': time.time()}, f, indent=1)
         _log('license accepted (first run)')
+        if first_run:
+            # A brand-new user has no older version to compare with: without
+            # this, What's New opened a few seconds after they accepted.
+            whats_new_ack()
         return jsonify({'ok': True})
     except Exception as e:
         _log(f'license: could not persist acceptance: {e}')
@@ -1946,6 +1991,12 @@ def update_set_notify():
         return jsonify({'error': str(e)}), 500
 
 
+# Matched as a whole, never with `in`: "https://evil.example/?sourceforge.net/"
+# contains the name too.  No user info, port or backslash can get through.
+_DOWNLOAD_URL = _re.compile(r'https://(?:[a-z0-9-]+\.)*sourceforge\.net(?:/[^\s\\]*)?',
+                           _re.IGNORECASE)
+
+
 @app.route('/api/open_external', methods=['POST'])
 def open_external():
     """Open an external URL in the user's default browser (the update prompt's
@@ -1953,7 +2004,7 @@ def open_external():
     drive the OS browser to an arbitrary destination."""
     data = request.json or {}
     url  = str(data.get('url', ''))
-    if not (url.startswith('https://') and 'sourceforge.net/' in url):
+    if not _DOWNLOAD_URL.fullmatch(url):
         return jsonify({'error': 'URL not allowed'}), 400
     try:
         import webbrowser
@@ -2138,7 +2189,7 @@ def ui_event():
     via  = str(data.get('via', ''))[:20]
     outcome = str(data.get('outcome', ''))[:20]
     if name == 'refit' and via.isalnum():
-        # The viewer's zoom follow-the-width decision (viewer-panel.js _logFit).
+        # The viewer's zoom follow-the-width decision (viewer-*.js _logFit).
         try:
             o, n, z0, z1 = [float(v) for v in (data.get('nums') or [])][:4]
             logger.info('[ZOOM_FIT] %s: canvas %d->%d px, zoom %.3f->%.3f',
@@ -2236,6 +2287,7 @@ def main():
         sys.exit(0)
 
     _boot.mark('main() begin')
+    _pdf_core.remove_stale_upload_folders()
     if _SPLASH:
         _splash.set_status(_pt('splash.preparing', 'Preparing…'))
     _log("Patchwork PDF starting, PID=" + str(os.getpid()) + ", port=" + str(port))
@@ -2375,6 +2427,7 @@ def main():
         _recovery.purge_all()
     except Exception as e:
         _log(f"recovery cleanup on exit failed: {e}")
+    _pdf_core.remove_upload_folder()
 
     _log("Window closed — exiting.")
     os._exit(0)

@@ -95,9 +95,9 @@ The per-release routine:
 > whose GTK/WebKit bindings must come from the system rather than pip:
 > ```bash
 > python3 -m pip install --break-system-packages \
->     pikepdf==10.9.1 pypdf==6.14.2 pypdfium2==5.10.1 \
->     numpy==2.5.0 flask==3.1.3 python-docx==1.2.0 Pillow==12.2.0 \
->     reportlab==5.0.0 openpyxl==3.1.5 pdfplumber==0.11.10 pytest
+>     pikepdf==10.19.0 pypdf==7.4.2 pypdfium2==5.16.0 \
+>     numpy==2.5.5 flask==3.1.3 python-docx==1.2.0 Pillow==13.0.0 \
+>     reportlab==5.2.0 openpyxl==3.1.5 pdfplumber==0.11.11 pytest
 > ```
 > `pytest` is not optional here: `tools/run_tests.py` can run without it, but
 > most suites import it for their fixtures and fail with `No module named

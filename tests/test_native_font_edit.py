@@ -29,6 +29,7 @@ import pytest
 
 import entry
 from routes import editor as _editor
+from pdf import edit_fonts  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FONT = os.path.join(ROOT, 'assets', 'fonts', 'Carlito-Regular.ttf')
@@ -117,16 +118,16 @@ def _fonts_used_for(pdf, ch):
 # ── font mapping ─────────────────────────────────────────────────────────────
 
 def test_century_gothic_is_a_sans_not_times():
-    assert _editor._safe_rl_font('GMNPDC+CenturyGothic', 131078, 600) == 'Arial'
-    assert _editor._safe_rl_font('CenturyGothic,Bold', 6, 765) == 'Arial-Bold'
+    assert edit_fonts._safe_rl_font('GMNPDC+CenturyGothic', 131078, 600) == 'Arial'
+    assert edit_fonts._safe_rl_font('CenturyGothic,Bold', 6, 765) == 'Arial-Bold'
     # Century Schoolbook really is a serif.
-    assert _editor._safe_rl_font('CenturySchoolbook', 0, 400) == 'TimesNR'
+    assert edit_fonts._safe_rl_font('CenturySchoolbook', 0, 400) == 'TimesNR'
 
 
 def test_an_estimated_600_weight_is_not_bold():
-    assert _editor._safe_rl_font('SomeFont', 0, 600) == 'Helvetica'
-    assert _editor._safe_rl_font('SomeFont', 0, 700) == 'Helvetica-Bold'
-    assert _editor._safe_rl_font('Arial-SemiBold', 0, 600) == 'Arial-Bold'
+    assert edit_fonts._safe_rl_font('SomeFont', 0, 600) == 'Helvetica'
+    assert edit_fonts._safe_rl_font('SomeFont', 0, 700) == 'Helvetica-Bold'
+    assert edit_fonts._safe_rl_font('Arial-SemiBold', 0, 600) == 'Arial-Bold'
 
 
 # ── the edit itself ──────────────────────────────────────────────────────────

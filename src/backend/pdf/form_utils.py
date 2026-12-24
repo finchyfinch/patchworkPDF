@@ -19,9 +19,17 @@ def extract_all_form_fields(pdf_bytes):
     """Read every AcroForm Widget annotation from a full (un-split) PDF.
     Returns {page_index: [field_dict, …]} for pages that have form fields."""
     import pypdf
+    try:
+        return form_fields_of(pypdf.PdfReader(io.BytesIO(pdf_bytes)))
+    except Exception as e:
+        logger.warning(f'[form_utils] extract_all_form_fields: {e}')
+        return {}
+
+
+def form_fields_of(reader):
+    """extract_all_form_fields for a document that is already open."""
     result = {}
     try:
-        reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
         for pi, page in enumerate(reader.pages):
             annots = page.get('/Annots')
             if not annots:
@@ -41,7 +49,7 @@ def extract_all_form_fields(pdf_bytes):
             if fields:
                 result[pi] = fields
     except Exception as e:
-        logger.warning(f'[form_utils] extract_all_form_fields: {e}')
+        logger.warning(f'[form_utils] form_fields_of: {e}')
     return result
 
 

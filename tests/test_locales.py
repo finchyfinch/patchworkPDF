@@ -26,7 +26,7 @@ _NAMES = re.compile(r'^(at_text_font|at_sig_font|hf_font|ml_font|about_descripti
                     r'|^about_publisher\.')
 # Units and marks every language writes the same way.
 _EVERYWHERE = {'compress_custom.dpi', 'hf_modal.pt', 'insert_custom_row.mm',
-               'zoom_pill.zoom_aria'}
+               'zoom_pill.zoom_aria', 'cmd.zoom'}
 # Words that are genuinely the same in that language.
 _SAME_ON_PURPOSE = {
     'de': {'about_version.version', 'annot_tools.text', 'at_sig_props.name',
@@ -35,8 +35,8 @@ _SAME_ON_PURPOSE = {
            'ff_type.dropdown', 'rp_group.your_name', 'at_stamp_props.text',
            'at_tool_polygon.polygon', 'comments.type_polygon',
            # "Layout" is the name of the screen, used as-is in German UIs
-           'sticky_top.layout', 'viewer.header.layout', 'viewer_empty_state.layout'},
-    'fr': {'about_version.version', 'annot_tools.style', 'at_sig_props.style',
+           'sticky_top.layout', 'viewer.header.layout', 'cmd.layout'},
+    'fr': {'ui.pages', 'ui.page_n', 'ui.recovery_item', 'cmd.pages', 'about_version.version', 'annot_tools.style', 'at_sig_props.style',
            'at_sticky_props.note', 'at_tool_ellipse.ellipse', 'at_tool_image.image',
            'at_tool_rect.rectangle_tip', 'badge.count_pages_one', 'badge.count_pages_other',
            'comments.page', 'comments.type_ellipse', 'comments.type_rect', 'confirm.ok',
@@ -44,9 +44,9 @@ _SAME_ON_PURPOSE = {
            'filetype.documents', 'filetype.images', 'hf_modal.centre',
            'lp_title_text.pages', 'print_section.pages_range', 'toolbar.page'},
     'es': {'about_modal.manual'},
-    'it': {'confirm.ok', 'file_menu.file_aria', 'file_menu_btn.file',
+    'it': {'cmd.file', 'confirm.ok', 'file_menu.file_aria', 'file_menu_btn.file',
            'pp_set_section.password',
-           'sticky_top.layout', 'viewer.header.layout', 'viewer_empty_state.layout'},
+           'sticky_top.layout', 'viewer.header.layout', 'cmd.layout'},
 }
 
 

@@ -21,7 +21,7 @@ import pypdf
 import pytest
 
 import entry
-from routes import viewer as V
+from pdf import annot_read  # noqa: E402
 
 
 def _page_bytes(rotate=0):
@@ -152,7 +152,7 @@ def test_rotated_page_draws_the_stamp_upright_in_place(client):
     try:
         box = [300, 400, 460, 448]
         _stamp(client, s, rect=box)
-        (info,) = V._get_editable_annotations(_bytes(s))
+        (info,) = annot_read._get_editable_annotations(_bytes(s))
         assert [round(v, 3) for v in info['rect']] == box
         img, H = _render(_bytes(s))
         x1, y1, x2, y2 = box
@@ -193,7 +193,7 @@ def test_review_stamps_are_listed_image_stamps_are_not(client, sid):
 
 def test_lifts_back_as_a_stamp(client, sid):
     _stamp(client, sid, color=[0.8, 0.1, 0.1], key='rejected', label='REJECTED')
-    (info,) = V._get_editable_annotations(_bytes(sid))
+    (info,) = annot_read._get_editable_annotations(_bytes(sid))
     assert info['tool'] == 'stamp'
     assert info['rect'] == BOX
     assert info['stamp'] == {'key': 'rejected', 'label': 'REJECTED',

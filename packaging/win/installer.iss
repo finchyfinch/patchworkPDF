@@ -4,7 +4,7 @@
 ;
 ;  Build with one command:   packaging\win\build_installer.bat   (from repo root)
 ;  Or directly:              ISCC.exe packaging\win\installer.iss
-;  Custom build dir:         ISCC.exe /DBuildDir="build\exe.win-amd64-3.12" packaging\win\installer.iss
+;  Custom build dir:         ISCC.exe /DBuildDir="build\exe.win-amd64-3.14" packaging\win\installer.iss
 ; ============================================================
 
 #define AppName        "PatchworkPDF"
@@ -23,9 +23,9 @@
 #endif
 
 ; BuildDir is overridden at compile-time by build_installer.bat.
-; The default covers a Python 3.12 / amd64 cx_Freeze build.
+; The default covers a Python 3.14 / amd64 cx_Freeze build.
 #ifndef BuildDir
-  #define BuildDir "build\exe.win-amd64-3.12"
+  #define BuildDir "build\exe.win-amd64-3.14"
 #endif
 
 ; ── Setup ────────────────────────────────────────────────────────────────────

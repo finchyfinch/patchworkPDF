@@ -24,7 +24,8 @@ import pikepdf
 
 from platform_io.platform_paths import fs_path
 from bootstrap.single_instance import find_initial_file
-from pdf.pdf_core import _ingest_document, get_save_dir
+from pdf.open_pdf import _ingest_document
+from pdf.pdf_core import get_save_dir
 
 WINDOWS = sys.platform == 'win32'
 _EXT = '\\\\?\\'          # extended-length prefix
@@ -168,7 +169,7 @@ def test_unreadable_file_is_reported_not_raised():
         session = {'pages': [], 'first_file_path': None}
         pages, err, pw = _ingest_document(session, blocker, 'invoice.pdf')
         assert pages == []
-        assert err and 'invoice.pdf' in err, f'expected a reported error, got {err!r}'
+        assert err and err['file'] == 'invoice.pdf' and err['error_key'], f'expected a reported error, got {err!r}'
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

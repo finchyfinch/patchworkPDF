@@ -7,7 +7,7 @@ form_utils stores a widget's geometry straight off its `/Rect` — absolute PDF
 user space — alongside a `page_h` taken from the MEDIABOX.  The viewer renders
 the CropBox and maps with:
 
-    x = x1 * s                      (viewer-panel.js _formFieldDisplayRect)
+    x = x1 * s                      (viewer-*.js _formFieldDisplayRect)
     y = (page_h - y2) * s
 
 so before this was fixed, a widget on the 400x400 page cropped to
@@ -92,7 +92,7 @@ def _page_annots(pdf_bytes):
 
 
 def _overlay_rect(field):
-    """Replicate viewer-panel.js _formFieldDisplayRect at scale 1."""
+    """Replicate viewer-*.js _formFieldDisplayRect at scale 1."""
     return {'x': field['x1'],
             'y': field['page_h'] - field['y2'],
             'w': field['x2'] - field['x1'],

@@ -24,7 +24,8 @@ from pypdf.generic import (ArrayObject, DictionaryObject, FloatObject,
                            NameObject, NumberObject, TextStringObject)
 
 import entry
-from routes import viewer as V
+from pdf import annot_appearance  # noqa: E402
+from pdf import annot_read  # noqa: E402
 
 
 def _page_bytes(rotate=0, crop=None):
@@ -121,7 +122,7 @@ def _ink(img, H, scale, x1, y1, x2, y2):
     ((375, 500), (375, 600), (375, 588)),   # below            -> bottom
 ])
 def test_leader_leaves_the_side_facing_the_tip(tip, end, knee):
-    assert V._callout_leader(BOX, tip) == (end, knee)
+    assert annot_appearance._callout_leader(BOX, tip) == (end, knee)
 
 
 # ── written as the standard callout ──────────────────────────────────────────
@@ -134,7 +135,7 @@ def test_written_as_a_standard_freetext_callout(client, sid):
     cl = [float(v) for v in a['/CL']]
     assert cl[:2] == TIP, 'the leader starts at the tip'
     assert len(cl) == 6
-    box, tip = V._callout_geometry_raw(a)
+    box, tip = annot_appearance._callout_geometry_raw(a)
     assert [round(v, 3) for v in box] == BOX, '/Rect inset by /RD is the text box'
     assert list(tip) == TIP
     r = [float(v) for v in a['/Rect']]
@@ -160,7 +161,7 @@ def test_round_trips_and_renders_on_rotated_and_cropped_pages(client, pdf, box, 
     s = _session('callout-x', _page_bytes(**pdf))
     try:
         _callout(client, s, box=box, tip=tip)
-        (info,) = [e for e in V._get_editable_annotations(_bytes(s))]
+        (info,) = [e for e in annot_read._get_editable_annotations(_bytes(s))]
         assert info['tool'] == 'callout'
         assert [round(v, 3) for v in info['rect']] == box, 'box comes back as drawn'
         assert [round(v, 3) for v in info['tip']] == tip, 'tip comes back as drawn'
@@ -208,9 +209,9 @@ def _foreign_callout_pdf():
 def test_another_producers_callout_is_markup_and_lifts_as_a_callout(client):
     s = _session('callout-foreign', _foreign_callout_pdf())
     try:
-        (item,) = V._get_annotations(_bytes(s))
+        (item,) = annot_read._get_annotations(_bytes(s))
         assert item['markup'] is True and item['kind'] == 'callout'
-        (info,) = V._get_editable_annotations(_bytes(s))
+        (info,) = annot_read._get_editable_annotations(_bytes(s))
         assert info['tool'] == 'callout'
         assert info['rect'] == [300, 600, 450, 640]
         assert info['tip'] == [100, 500]
@@ -229,5 +230,5 @@ def test_plain_text_tool_is_unchanged(client, sid):
         'rect': [50, 600, 250, 640], 'text': 'typed', 'is_comment': False})
     (a,) = _annots(sid)
     assert '/IT' not in a and '/CL' not in a
-    (info,) = V._get_editable_annotations(_bytes(sid))
+    (info,) = annot_read._get_editable_annotations(_bytes(sid))
     assert info['tool'] == 'text' and info['is_comment'] is False

@@ -57,14 +57,13 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 </div>
 
 <!-- ── Shared: confirm overlay ── -->
-<div id="custom-confirm-overlay"
-  onclick="if(event.target===this)dismissConfirm(false)"
-  style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:10001;align-items:center;justify-content:center;pointer-events:none">
-  <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:28px 28px 20px;max-width:380px;width:90%;box-shadow:0 24px 64px rgba(0,0,0,.5);pointer-events:all">
-    <div id="custom-confirm-title" style="font-size:15px;font-weight:600;margin-bottom:10px;color:var(--text)"></div>
-    <div id="custom-confirm-msg"   style="font-size:13px;color:var(--text-dim);line-height:1.6;margin-bottom:22px"></div>
-    <div style="display:flex;gap:8px;justify-content:flex-end">
-      <button class="btn btn-ghost"  onclick="dismissConfirm(false)" data-i18n="confirm.cancel">Cancel</button>
+<div class="dlg-overlay" id="custom-confirm-overlay"
+  onclick="if(event.target===this)dismissConfirm(false)" style="display:none">
+  <div class="dlg">
+    <div id="custom-confirm-title"></div>
+    <div id="custom-confirm-msg"></div>
+    <div class="dlg-actions">
+      <button class="btn btn-ghost"  id="custom-confirm-cancel" onclick="dismissConfirm(false)" data-i18n="confirm.cancel">Cancel</button>
       <button class="btn btn-danger" id="custom-confirm-ok" onclick="dismissConfirm(true)" data-i18n="confirm.ok">OK</button>
     </div>
   </div>
@@ -72,18 +71,17 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 
 
 <!-- Crash-recovery prompt: shown on launch when unsaved editor drafts are found -->
-<div id="recovery-overlay"
-  style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:10002;align-items:center;justify-content:center;pointer-events:none">
-  <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:24px 24px 18px;max-width:460px;width:92%;box-shadow:0 24px 64px rgba(0,0,0,.5);pointer-events:all">
-    <div style="font-size:15px;font-weight:600;margin-bottom:8px;color:var(--text)" data-i18n="recovery_overlay.recover_unsaved_changes">Recover unsaved changes</div>
-    <div style="font-size:13px;color:var(--text-dim);line-height:1.6;margin-bottom:14px" data-i18n="recovery_overlay.patchwork_found_unsaved">
+<div class="dlg-overlay" id="recovery-overlay" style="display:none">
+  <div class="dlg">
+    <div class="dlg-title" data-i18n="recovery_overlay.recover_unsaved_changes">Recover unsaved changes</div>
+    <div class="dlg-text" data-i18n="recovery_overlay.patchwork_found_unsaved">
       Patchwork found unsaved changes from the last time it closed.
     </div>
-    <div id="recovery-list" style="max-height:280px;overflow-y:auto;margin-bottom:18px;display:flex;flex-direction:column;gap:8px"></div>
+    <div id="recovery-list"></div>
   <!-- (see #whats-new-modal below for the run-once "what's new" note) -->
-    <div style="display:flex;gap:8px;justify-content:space-between;align-items:center">
+    <div class="dlg-actions dlg-actions-split">
       <button class="btn btn-danger" onclick="recoveryDiscardAll()" data-i18n="recovery_overlay.discard_all">Discard all</button>
-      <div style="display:flex;gap:8px">
+      <div class="dlg-actions">
         <button class="btn btn-ghost"  onclick="recoveryDismiss()" data-i18n="recovery_overlay.not_now">Not now</button>
         <button class="btn btn-accent" onclick="recoveryRestoreAll()" data-i18n="recovery_overlay.restore_all">Restore all</button>
       </div>
@@ -101,15 +99,15 @@ window.addEventListener('load', function () { bootMark('window load event'); });
     <div class="logo-small"><span class="logo-name">Patchwork <span class="logo-accent">PDF</span></span><span class="logo-sep">&ndash;</span><span class="logo-role" data-i18n="viewer.header.role">Viewer</span></div>
   </div>
   <div class="header-right">
-    <button class="btn btn-ghost" onclick="viewerSaveToFile()" title="Save PDF" data-i18n="viewer.header.save" data-i18n-attr="title:viewer.header.save_tip">
+    <button data-shed="2" class="btn btn-ghost" onclick="viewerSaveToFile()" title="Save PDF" data-i18n="viewer.header.save" data-i18n-attr="title:viewer.header.save_tip">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
       Save
     </button>
-    <button class="btn btn-ghost" onclick="showDocProperties()" title="Document properties" data-i18n="viewer.header.properties" data-i18n-attr="title:viewer.header.properties_tip">
+    <button data-shed="2" class="btn btn-ghost" onclick="showDocProperties()" title="Document properties" data-i18n="viewer.header.properties" data-i18n-attr="title:viewer.header.properties_tip">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
       Properties
     </button>
-    <button class="btn btn-ghost" id="v-btn-layout" onclick="goLayout()" title="Manage pages in layout" data-i18n="viewer.header.layout" data-i18n-attr="title:viewer.header.layout_tip">
+    <button data-shed="2" class="btn btn-ghost" id="v-btn-layout" onclick="goLayout()" title="Manage pages in layout" data-i18n="viewer.header.layout" data-i18n-attr="title:viewer.header.layout_tip">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
       Layout
     </button>
@@ -120,7 +118,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
     <button class="btn btn-ghost btn-icon" onclick="openShortcutsOverlay()" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" data-i18n-attr="title:viewer.header.shortcuts_tip;aria-label:viewer.header.shortcuts_aria">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/></svg>
     </button>
-    <button class="btn btn-ghost" onclick="showAbout()" title="About Patchwork PDF" data-i18n="viewer.header.about" data-i18n-attr="title:viewer.header.about_tip">
+    <button data-shed="1" class="btn btn-ghost" onclick="showAbout()" title="About Patchwork PDF" data-i18n="viewer.header.about" data-i18n-attr="title:viewer.header.about_tip">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
       About
     </button>
@@ -164,11 +162,11 @@ window.addEventListener('load', function () { bootMark('window load event'); });
   <div class="tool-sep"></div>
 
   <!-- Annotation undo / redo -->
-  <button id="v-btn-undo" class="btn btn-ghost" onclick="viewerUndo()" title="Nothing to undo" disabled data-i18n="v_btn_undo.undo" data-i18n-attr="title:v_btn_undo.nothing_to_undo_tip">
+  <button data-shed="1" id="v-btn-undo" class="btn btn-ghost" onclick="viewerUndo()" title="Nothing to undo" disabled data-i18n="v_btn_undo.undo" data-i18n-attr="title:v_btn_undo.nothing_to_undo_tip">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
     Undo
   </button>
-  <button id="v-btn-redo" class="btn btn-ghost" onclick="viewerRedo()" title="Nothing to redo" disabled data-i18n="v_btn_redo.redo" data-i18n-attr="title:v_btn_redo.nothing_to_redo_tip">
+  <button data-shed="1" id="v-btn-redo" class="btn btn-ghost" onclick="viewerRedo()" title="Nothing to redo" disabled data-i18n="v_btn_redo.redo" data-i18n-attr="title:v_btn_redo.nothing_to_redo_tip">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg>
     Redo
   </button>
@@ -177,7 +175,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 
   <!-- Search -->
   <span class="tool-label" data-i18n="toolbar.search">Search</span>
-  <input id="search-input" class="tb-input" type="text" placeholder="Find in document…"
+  <input id="search-input" class="tb-input" type="text" onfocus="prepareSearch()" placeholder="Find in document…"
          title="Find in document (Ctrl+F)"
          oninput="onSearchInput()" onkeydown="onSearchKey(event)" data-i18n-attr="placeholder:search_input.find_in_document_ph;title:search_input.find_in_document_ctrl_tip">
   <button class="btn btn-ghost btn-icon" onclick="searchPrev()" title="Previous match (Shift+Enter)" aria-label="Previous search match" data-i18n-attr="title:toolbar.previous_match_shift_enter_tip;aria-label:toolbar.previous_search_match_aria">
@@ -193,7 +191,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
   </button>
 
   <!-- Spacer (zoom moved to the floating pill over the canvas) -->
-  <div style="flex:1"></div>
+  <div class="flex-fill"></div>
 
   <!-- Read-only badge — shown when the document's own permissions forbid editing.
        Click to enter the owner password and unlock. -->
@@ -280,8 +278,9 @@ window.addEventListener('load', function () { bootMark('window load event'); });
         <line x1="12" y1="13" x2="12" y2="17"/>
         <line x1="9" y1="15" x2="15" y2="15"/>
       </svg>
-      <div style="font-size:15px;font-weight:600;opacity:0.6" data-i18n="viewer_empty_state.drop_a_pdf_here">Drop a PDF here to open it</div>
-      <div style="font-size:12px;opacity:0.4"><span data-i18n="viewer_empty_state.or_click">or click</span> <strong data-i18n="viewer_empty_state.layout">Layout</strong> <span data-i18n="viewer_empty_state.to_manage">to manage &amp; add pages</span></div>
+      <div class="empty-title" data-i18n="viewer_empty_state.drop_a_pdf_here">Drop a PDF here to open it</div>
+      <button class="btn btn-accent" id="empty-open-btn" onclick="viewerOpenViaDialog()" data-i18n="viewer_empty_state.open_file">Open a file</button>
+      <div class="text-sm" data-i18n="viewer_empty_state.formats">PDF, Word, Excel, OpenDocument, text or pictures</div>
       <!-- Recent files — populated by _loadRecentFiles(); clickable even though
            the empty state itself ignores pointer events -->
       <div id="recent-files" style="display:none">
@@ -294,7 +293,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
   <!-- Right panel: tools and comments (collapsed by default) -->
   <div id="right-panel" class="collapsed">
     <!-- Tab strip (visible when collapsed) -->
-    <div id="rp-tab" onclick="toggleRightPanel()" title="Show tools and comments" role="button" aria-label="Show tools and comments panel" data-i18n-attr="title:rp_tab.show_tools_tip;aria-label:rp_tab.show_tools_panel_aria">
+    <div id="rp-tab" onclick="toggleRightPanel()" title="Show tools and comments" role="button" tabindex="0" aria-label="Show tools and comments panel" data-i18n-attr="title:rp_tab.show_tools_tip;aria-label:rp_tab.show_tools_panel_aria">
       <svg class="rp-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" width="18" height="18"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
       <span class="rp-tab-label" data-i18n="rp_tab.tools">Tools</span>
       <span id="rp-badge"></span>
@@ -321,7 +320,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
              Comment      an object on top of the page, listed below, removable
              Edit         changes the document itself (Undo until you save)
              Fill & Sign  form fields and signatures
-           setRightMode / _tabForTool in viewer-panel.js decide what shows. -->
+           setRightMode / _tabForTool in viewer-*.js decide what shows. -->
       <div id="annot-tools">
         <div class="rp-group" id="rp-group-comment">
           <div class="at-section-note" data-i18n="rp_group.comment_note">Sits on top of the page and is listed below. Remove it at any time.</div>
@@ -462,14 +461,14 @@ window.addEventListener('load', function () { bootMark('window load event'); });
               <input class="at-color" id="at-et-color" type="color" value="#000000" onchange="editTextStyleChanged()">
             </label>
           </div>
-          <div style="display:flex;gap:6px">
-            <button class="btn btn-ghost" id="at-et-delete" style="flex:1;font-size:12px;justify-content:center" onclick="editTextDeleteSelected()" disabled data-i18n="at_edittext_props.delete">Delete</button>
+          <div class="btn-row">
+            <button class="btn btn-ghost" id="at-et-delete" onclick="editTextDeleteSelected()" disabled data-i18n="at_edittext_props.delete">Delete</button>
           </div>
-          <button class="btn btn-ghost" id="at-et-block" style="width:100%;font-size:12px;justify-content:center;margin-top:6px" onclick="editTextBlockSelected()" disabled title="Edit the selected word's row — then drag the box to take in more words or lines — as one paragraph" data-i18n="at_edittext_props.block" data-i18n-attr="title:at_edittext_props.block_tip">Row / area</button>
+          <button class="btn btn-ghost" id="at-et-block" onclick="editTextBlockSelected()" disabled title="Edit the selected word's row — then drag the box to take in more words or lines — as one paragraph" data-i18n="at_edittext_props.block" data-i18n-attr="title:at_edittext_props.block_tip">Row / area</button>
           <!-- v3.4: OCR a native page's pictures (screenshots, scanned logos)
                so their words can be edited too.  Shown only when Tesseract is
                installed and nothing on the page has been OCR'd yet. -->
-          <button class="btn btn-ghost" id="at-et-readimg" style="width:100%;font-size:12px;justify-content:center;margin-top:6px;display:none" onclick="editTextReadImages()" title="Find the words inside pictures on this page so they can be edited as well. The page's own text is kept as it is." data-i18n="at_edittext_props.read_images" data-i18n-attr="title:at_edittext_props.read_images_tip">Read text in images</button>
+          <button class="btn btn-ghost" id="at-et-readimg" style="display:none" onclick="editTextReadImages()" title="Find the words inside pictures on this page so they can be edited as well. The page's own text is kept as it is." data-i18n="at_edittext_props.read_images" data-i18n-attr="title:at_edittext_props.read_images_tip">Read text in images</button>
         </div>
 
         <!-- Page-text style (shown while either page-text tool is armed).
@@ -561,8 +560,8 @@ window.addEventListener('load', function () { bootMark('window load event'); });
           </div>
           <div class="at-ctrl-row">
             <span class="at-ctrl-lbl" data-i18n="ed_wm_props.opacity">Opacity</span>
-            <input id="at-wm-opacity" type="range" min="5" max="80" value="25" style="flex:1;min-width:0;accent-color:var(--accent)" oninput="wmViewerOpacityLabel(); wmViewerPreview()">
-            <span id="at-wm-opacity-lbl" style="font-size:11px;color:var(--text-dim);width:30px;text-align:right;flex-shrink:0">25%</span>
+            <input id="at-wm-opacity" type="range" min="5" max="80" value="25" oninput="wmViewerOpacityLabel(); wmViewerPreview()">
+            <span id="at-wm-opacity-lbl">25%</span>
           </div>
           <div class="at-ctrl-row">
             <span class="at-ctrl-lbl" data-i18n="ed_wm_props.angle">Angle</span>
@@ -572,13 +571,13 @@ window.addEventListener('load', function () { bootMark('window load event'); });
               <option value="0" data-i18n="wm_angle.0_flat">0° (flat)</option>
               <option value="90">90°</option>
             </select>
-            <span class="at-ctrl-lbl" style="width:auto" data-i18n="ed_wm_props.layout">Layout</span>
+            <span class="at-ctrl-lbl lbl-auto" data-i18n="ed_wm_props.layout">Layout</span>
             <select class="at-sel" id="at-wm-layout" onchange="wmViewerPreview()">
               <option value="center" data-i18n="wm_layout.centred">Centred</option>
               <option value="tiled" data-i18n="wm_layout.tiled">Tiled</option>
             </select>
           </div>
-          <button class="btn btn-ghost tool-full-btn" id="at-wm-apply" style="font-size:12px" onclick="wmViewerApply()" data-i18n="at_wm_props.stamp_this_page">Stamp this page</button>
+          <button class="btn btn-ghost tool-full-btn text-sm" id="at-wm-apply" onclick="wmViewerApply()" data-i18n="at_wm_props.stamp_this_page">Stamp this page</button>
           <div class="at-note" id="at-wm-target" data-i18n="at_wm_props.applies_to_current">Applies to the page you are viewing.</div>
         </div>
 
@@ -587,12 +586,12 @@ window.addEventListener('load', function () { bootMark('window load event'); });
           <div class="at-note" data-i18n="at_crop_props.hint">
             Trims the page to the area you drag. The rest of the content stays in the file.
           </div>
-          <button class="btn btn-ghost tool-full-btn" id="at-crop-clear" style="font-size:12px" onclick="clearViewerCrop()" data-i18n="btn_clear_crop.clear_crop_area">Clear crop area</button>
+          <button class="btn btn-ghost tool-full-btn text-sm" id="at-crop-clear" onclick="clearViewerCrop()" data-i18n="btn_clear_crop.clear_crop_area">Clear crop area</button>
         </div>
 
         <!-- Style rows shared by the drawing tools.  Hidden until a tool that
              uses them is armed (or an annotation using them is being edited):
-             _refreshStyleRows / _STYLE_ROWS in viewer-panel.js. -->
+             _refreshStyleRows / _STYLE_ROWS in viewer-*.js. -->
         <div id="at-text-props" style="display:none">
         <!-- Text font -->
         <div class="at-ctrl-row">
@@ -674,8 +673,8 @@ window.addEventListener('load', function () { bootMark('window load event'); });
         <!-- Line / polyline ends (v3.5) -->
         <div class="at-ctrl-row" id="at-ends-props" style="display:none">
           <span class="at-ctrl-lbl" data-i18n="annot_tools.ends">Ends</span>
-          <select class="at-sel" id="at-line-start" style="flex:1;min-width:0" title="Start" data-i18n-attr="title:annot_tools.start"><option value="none" data-i18n="annot_tools.end_none">None</option><option value="open" data-i18n="annot_tools.end_open">Open arrow</option><option value="closed" data-i18n="annot_tools.end_closed">Closed arrow</option><option value="circle" data-i18n="annot_tools.end_circle">Circle</option><option value="square" data-i18n="annot_tools.end_square">Square</option><option value="slash" data-i18n="annot_tools.end_slash">Slash</option></select>
-          <select class="at-sel" id="at-line-end" style="flex:1;min-width:0" title="End" data-i18n-attr="title:annot_tools.end"><option value="none" data-i18n="annot_tools.end_none">None</option><option value="open" data-i18n="annot_tools.end_open">Open arrow</option><option value="closed" data-i18n="annot_tools.end_closed">Closed arrow</option><option value="circle" data-i18n="annot_tools.end_circle">Circle</option><option value="square" data-i18n="annot_tools.end_square">Square</option><option value="slash" data-i18n="annot_tools.end_slash">Slash</option></select>
+          <select class="at-sel flex-fill" id="at-line-start" title="Start" data-i18n-attr="title:annot_tools.start"><option value="none" data-i18n="annot_tools.end_none">None</option><option value="open" data-i18n="annot_tools.end_open">Open arrow</option><option value="closed" data-i18n="annot_tools.end_closed">Closed arrow</option><option value="circle" data-i18n="annot_tools.end_circle">Circle</option><option value="square" data-i18n="annot_tools.end_square">Square</option><option value="slash" data-i18n="annot_tools.end_slash">Slash</option></select>
+          <select class="at-sel flex-fill" id="at-line-end" title="End" data-i18n-attr="title:annot_tools.end"><option value="none" data-i18n="annot_tools.end_none">None</option><option value="open" data-i18n="annot_tools.end_open">Open arrow</option><option value="closed" data-i18n="annot_tools.end_closed">Closed arrow</option><option value="circle" data-i18n="annot_tools.end_circle">Circle</option><option value="square" data-i18n="annot_tools.end_square">Square</option><option value="slash" data-i18n="annot_tools.end_slash">Slash</option></select>
         </div>
         <div class="at-ctrl-row" id="at-poly-props" style="display:none">
           <label class="at-check" title="Join the last corner to the first (untick for an open polyline)" data-i18n-attr="title:annot_tools.close_shape_tip">
@@ -707,16 +706,16 @@ window.addEventListener('load', function () { bootMark('window load event'); });
         <!-- Review stamp (shown while the Stamp tool is armed or a stamp is being edited) -->
         <div id="at-stamp-props" style="display:none">
           <div class="at-stamp-grid" role="group" aria-label="Stamp" data-i18n-attr="aria-label:at_tool_stamp.stamp">
-            <button class="at-stamp-opt active" data-key="approved" onclick="selectStampPreset('approved')" style="color:#1e8c3a" data-i18n="stamp.approved">Approved</button>
-            <button class="at-stamp-opt" data-key="rejected" onclick="selectStampPreset('rejected')" style="color:#c72929" data-i18n="stamp.rejected">Rejected</button>
-            <button class="at-stamp-opt" data-key="reviewed" onclick="selectStampPreset('reviewed')" style="color:#1466bf" data-i18n="stamp.reviewed">Reviewed</button>
-            <button class="at-stamp-opt" data-key="revised" onclick="selectStampPreset('revised')" style="color:#f06b00" data-i18n="stamp.revised">Revised</button>
-            <button class="at-stamp-opt" data-key="for_construction" onclick="selectStampPreset('for_construction')" style="color:#1e8c3a" data-i18n="stamp.for_construction">For construction</button>
-            <button class="at-stamp-opt" data-key="for_information" onclick="selectStampPreset('for_information')" style="color:#1466bf" data-i18n="stamp.for_information">For information</button>
-            <button class="at-stamp-opt" data-key="draft" onclick="selectStampPreset('draft')" style="color:#546e7a" data-i18n="stamp.draft">Draft</button>
-            <button class="at-stamp-opt" data-key="confidential" onclick="selectStampPreset('confidential')" style="color:#c72929" data-i18n="stamp.confidential">Confidential</button>
-            <button class="at-stamp-opt" data-key="void" onclick="selectStampPreset('void')" style="color:#c72929" data-i18n="stamp.void">Void</button>
-            <button class="at-stamp-opt" data-key="custom" onclick="selectStampPreset('custom')" style="color:#1466bf" data-i18n="stamp.custom">Custom…</button>
+            <button class="at-stamp-opt active" data-key="approved" onclick="selectStampPreset('approved')" data-i18n="stamp.approved">Approved</button>
+            <button class="at-stamp-opt" data-key="rejected" onclick="selectStampPreset('rejected')" data-i18n="stamp.rejected">Rejected</button>
+            <button class="at-stamp-opt" data-key="reviewed" onclick="selectStampPreset('reviewed')" data-i18n="stamp.reviewed">Reviewed</button>
+            <button class="at-stamp-opt" data-key="revised" onclick="selectStampPreset('revised')" data-i18n="stamp.revised">Revised</button>
+            <button class="at-stamp-opt" data-key="for_construction" onclick="selectStampPreset('for_construction')" data-i18n="stamp.for_construction">For construction</button>
+            <button class="at-stamp-opt" data-key="for_information" onclick="selectStampPreset('for_information')" data-i18n="stamp.for_information">For information</button>
+            <button class="at-stamp-opt" data-key="draft" onclick="selectStampPreset('draft')" data-i18n="stamp.draft">Draft</button>
+            <button class="at-stamp-opt" data-key="confidential" onclick="selectStampPreset('confidential')" data-i18n="stamp.confidential">Confidential</button>
+            <button class="at-stamp-opt" data-key="void" onclick="selectStampPreset('void')" data-i18n="stamp.void">Void</button>
+            <button class="at-stamp-opt" data-key="custom" onclick="selectStampPreset('custom')" data-i18n="stamp.custom">Custom…</button>
           </div>
           <div class="at-ctrl-row" id="at-stamp-custom-row" style="display:none">
             <span class="at-ctrl-lbl" data-i18n="at_stamp_props.text">Text</span>
@@ -747,8 +746,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
           </div>
           <div class="at-ctrl-row">
             <span class="at-ctrl-lbl" data-i18n="at_sticky_props.note">Note</span>
-            <textarea id="at-sticky-text" placeholder="Sticky note text&hellip;"
-                      style="flex:1;min-width:0;min-height:54px;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);font-family:inherit;font-size:11px;padding:6px 8px;outline:none;resize:vertical;line-height:1.4" data-i18n-attr="placeholder:at_sticky_text.sticky_note_text_ph"></textarea>
+            <textarea id="at-sticky-text" placeholder="Sticky note text&hellip;" data-i18n-attr="placeholder:at_sticky_text.sticky_note_text_ph"></textarea>
           </div>
           <div class="at-hint" data-i18n="at_sticky_props.click_on_the_page">Click on the page to place the note.</div>
         </div>
@@ -757,8 +755,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
         <div id="at-sig-props" style="display:none">
           <div class="at-ctrl-row">
             <span class="at-ctrl-lbl" data-i18n="at_sig_props.name">Name</span>
-            <input id="at-sig-name" type="text" placeholder="Your name" oninput="_sigPreview()"
-                   style="flex:1;min-width:0;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);font-family:inherit;font-size:11px;padding:5px 8px;outline:none" data-i18n-attr="placeholder:at_sig_name.your_name_ph">
+            <input id="at-sig-name" type="text" placeholder="Your name" oninput="_sigPreview()" data-i18n-attr="placeholder:at_sig_name.your_name_ph">
           </div>
           <div class="at-ctrl-row">
             <span class="at-ctrl-lbl" data-i18n="at_sig_props.style">Style</span>
@@ -773,10 +770,10 @@ window.addEventListener('load', function () { bootMark('window load event'); });
           <div class="at-ctrl-row">
             <span class="at-ctrl-lbl" data-i18n="at_sig_props.size">Size</span>
             <input class="at-num" id="at-sig-size" type="number" min="8" max="96" step="1" value="24" oninput="_sigPreview()">
-            <span class="at-ctrl-lbl" style="width:auto;padding-left:8px" data-i18n="at_sig_props.colour">Colour</span>
+            <span class="at-ctrl-lbl lbl-auto lbl-gap" data-i18n="at_sig_props.colour">Colour</span>
             <input class="at-color" id="at-sig-color" type="color" value="#1a1a80" oninput="_sigPreview()">
           </div>
-          <div id="at-sig-preview" style="min-height:42px;margin:6px 0;padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"></div>
+          <div id="at-sig-preview"></div>
           <div class="at-hint" data-i18n="at_sig_props.click_on_the_page">Click on the page to place your signature.</div>
         </div>
 
@@ -823,40 +820,32 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 </div>
 
 <!-- ── Document Properties (metadata) modal ── -->
-<div id="doc-props-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9700;align-items:center;justify-content:center" onclick="if(event.target===this)closeDocProperties()">
-  <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:28px;max-width:440px;width:90%;box-shadow:0 24px 64px rgba(0,0,0,.5)">
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:20px">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="color:var(--accent2);flex-shrink:0"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-      <span style="font-size:16px;font-weight:700" data-i18n="doc_props_modal.document_properties">Document Properties</span>
+<div class="dlg-overlay" id="doc-props-modal" style="display:none" onclick="if(event.target===this)closeDocProperties()">
+  <div class="dlg">
+    <div class="dlg-head">
+      <svg class="dlg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+      <span class="dlg-title" data-i18n="doc_props_modal.document_properties">Document Properties</span>
     </div>
-    <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:22px">
+    <div class="dlg-stack">
       <div>
-        <label style="font-size:11px;color:var(--text-dim);display:block;margin-bottom:5px" data-i18n="doc_props_modal.title">Title</label>
-        <input id="meta-title" type="text" placeholder="Document title"
-               style="width:100%;box-sizing:border-box;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:8px 10px;font-size:13px;outline:none;transition:border-color .15s"
-               onfocus="this.style.borderColor='var(--accent)'" onblur="this.style.borderColor='var(--border)'" data-i18n-attr="placeholder:meta_title.document_title_ph">
+        <label class="field-label" data-i18n="doc_props_modal.title">Title</label>
+        <input class="field-input" id="meta-title" type="text" placeholder="Document title" data-i18n-attr="placeholder:meta_title.document_title_ph">
       </div>
       <div>
-        <label style="font-size:11px;color:var(--text-dim);display:block;margin-bottom:5px" data-i18n="doc_props_modal.author">Author</label>
-        <input id="meta-author" type="text" placeholder="Author name"
-               style="width:100%;box-sizing:border-box;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:8px 10px;font-size:13px;outline:none;transition:border-color .15s"
-               onfocus="this.style.borderColor='var(--accent)'" onblur="this.style.borderColor='var(--border)'" data-i18n-attr="placeholder:meta_author.author_name_ph">
+        <label class="field-label" data-i18n="doc_props_modal.author">Author</label>
+        <input class="field-input" id="meta-author" type="text" placeholder="Author name" data-i18n-attr="placeholder:meta_author.author_name_ph">
       </div>
       <div>
-        <label style="font-size:11px;color:var(--text-dim);display:block;margin-bottom:5px" data-i18n="doc_props_modal.subject">Subject</label>
-        <input id="meta-subject" type="text" placeholder="Document subject"
-               style="width:100%;box-sizing:border-box;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:8px 10px;font-size:13px;outline:none;transition:border-color .15s"
-               onfocus="this.style.borderColor='var(--accent)'" onblur="this.style.borderColor='var(--border)'" data-i18n-attr="placeholder:meta_subject.document_subject_ph">
+        <label class="field-label" data-i18n="doc_props_modal.subject">Subject</label>
+        <input class="field-input" id="meta-subject" type="text" placeholder="Document subject" data-i18n-attr="placeholder:meta_subject.document_subject_ph">
       </div>
       <div>
-        <label style="font-size:11px;color:var(--text-dim);display:block;margin-bottom:5px" data-i18n="doc_props_modal.keywords">Keywords</label>
-        <input id="meta-keywords" type="text" placeholder="Comma-separated keywords"
-               style="width:100%;box-sizing:border-box;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:8px 10px;font-size:13px;outline:none;transition:border-color .15s"
-               onfocus="this.style.borderColor='var(--accent)'" onblur="this.style.borderColor='var(--border)'" data-i18n-attr="placeholder:meta_keywords.comma_separated_keywords_ph">
+        <label class="field-label" data-i18n="doc_props_modal.keywords">Keywords</label>
+        <input class="field-input" id="meta-keywords" type="text" placeholder="Comma-separated keywords" data-i18n-attr="placeholder:meta_keywords.comma_separated_keywords_ph">
       </div>
     </div>
-    <p style="font-size:11px;color:var(--text-dim);margin-bottom:18px;line-height:1.5" data-i18n="doc_props_modal.changes_are_saved_to">Changes are saved to the PDF when you save the document.</p>
-    <div style="display:flex;gap:8px;justify-content:flex-end">
+    <p class="dlg-text" data-i18n="doc_props_modal.changes_are_saved_to">Changes are saved to the PDF when you save the document.</p>
+    <div class="dlg-actions">
       <button class="btn btn-ghost" onclick="closeDocProperties()" data-i18n="doc_props_modal.cancel">Cancel</button>
       <button class="btn btn-accent" onclick="saveDocProperties()" data-i18n="doc_props_modal.apply">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>
@@ -867,22 +856,22 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 </div>
 
 <!-- ── Auto-bookmark preview modal ── -->
-<div id="auto-bm-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9700;align-items:center;justify-content:center" onclick="if(event.target===this)closeAutoBookmarkModal()">
-  <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:24px;max-width:520px;width:90%;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(0,0,0,.5)">
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--accent2);flex-shrink:0"><path d="M5 3v4M3 5h4M6 17v4m-2-2h4"/><path d="M13 3l3.5 8.5L21 13l-4.5 1.5L13 23l-3.5-8.5L5 13l4.5-1.5z"/></svg>
-      <span style="font-size:16px;font-weight:700" data-i18n="auto_bm_modal.suggested_bookmarks">Suggested Bookmarks</span>
+<div class="dlg-overlay" id="auto-bm-modal" style="display:none" onclick="if(event.target===this)closeAutoBookmarkModal()">
+  <div class="dlg">
+    <div class="dlg-head">
+      <svg class="dlg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3v4M3 5h4M6 17v4m-2-2h4"/><path d="M13 3l3.5 8.5L21 13l-4.5 1.5L13 23l-3.5-8.5L5 13l4.5-1.5z"/></svg>
+      <span class="dlg-title" data-i18n="auto_bm_modal.suggested_bookmarks">Suggested Bookmarks</span>
     </div>
-    <div id="auto-bm-subtitle" style="font-size:12px;color:var(--text-dim);margin-bottom:14px;line-height:1.5"></div>
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-      <span id="auto-bm-count" style="font-size:11px;color:var(--text-dim)"></span>
-      <div style="display:flex;gap:6px">
-        <button class="btn btn-ghost" style="padding:3px 8px;font-size:11px" onclick="abSelectAll(true)" data-i18n="auto_bm_modal.select_all">Select all</button>
-        <button class="btn btn-ghost" style="padding:3px 8px;font-size:11px" onclick="abSelectAll(false)" data-i18n="auto_bm_modal.none">None</button>
+    <div id="auto-bm-subtitle"></div>
+    <div class="auto-bm-bar">
+      <span id="auto-bm-count"></span>
+      <div class="btn-row">
+        <button class="btn btn-ghost btn-mini" onclick="abSelectAll(true)" data-i18n="auto_bm_modal.select_all">Select all</button>
+        <button class="btn btn-ghost btn-mini" onclick="abSelectAll(false)" data-i18n="auto_bm_modal.none">None</button>
       </div>
     </div>
-    <div id="auto-bm-list" style="flex:1;overflow-y:auto;border:1px solid var(--border);border-radius:8px;padding:6px;min-height:120px"></div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:18px">
+    <div id="auto-bm-list"></div>
+    <div class="dlg-actions dlg-actions-gap">
       <button class="btn btn-ghost" onclick="closeAutoBookmarkModal()" data-i18n="auto_bm_modal.cancel">Cancel</button>
       <button class="btn btn-accent" id="auto-bm-add-btn" onclick="confirmAutoBookmarks()" data-i18n="auto_bm_add_btn.add_selected">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>
@@ -893,34 +882,32 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 </div>
 
 <!-- ── Password Protect modal (save-time encryption) ── -->
-<div id="pw-protect-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9800;align-items:center;justify-content:center" onclick="if(event.target===this)closePasswordProtectModal()">
-  <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:28px;max-width:380px;width:90%;box-shadow:0 24px 64px rgba(0,0,0,.5)">
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="color:var(--accent);flex-shrink:0"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-      <span style="font-size:16px;font-weight:700" data-i18n="pw_protect_modal.password_protect">Password Protect</span>
+<div class="dlg-overlay" id="pw-protect-modal" style="display:none" onclick="if(event.target===this)closePasswordProtectModal()">
+  <div class="dlg">
+    <div class="dlg-head">
+      <svg class="dlg-icon dlg-icon-accent" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      <span class="dlg-title" data-i18n="pw_protect_modal.password_protect">Password Protect</span>
     </div>
-    <p style="font-size:12px;color:var(--text-dim);margin-bottom:18px;line-height:1.5" data-i18n="pw_protect_modal.the_pdf_will_be">The PDF will be encrypted when saved. Anyone opening it will need this password.</p>
+    <p class="dlg-text" data-i18n="pw_protect_modal.the_pdf_will_be">The PDF will be encrypted when saved. Anyone opening it will need this password.</p>
 
     <!-- Set password section -->
     <div id="pp-set-section">
-      <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:18px">
+      <div class="dlg-stack">
         <div>
-          <div style="font-size:11px;color:var(--text-dim);margin-bottom:5px" data-i18n="pp_set_section.password">Password</div>
-          <input id="pp-password" type="password" autocomplete="new-password"
+          <div class="field-label" data-i18n="pp_set_section.password">Password</div>
+          <input class="field-input" id="pp-password" type="password" autocomplete="new-password"
                  placeholder="Enter password"
-                 style="width:100%;box-sizing:border-box;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:8px 10px;font-size:13px;outline:none"
                  onkeydown="if(event.key==='Enter')document.getElementById('pp-confirm').focus()" data-i18n-attr="placeholder:pp_password.enter_password_ph">
         </div>
         <div>
-          <div style="font-size:11px;color:var(--text-dim);margin-bottom:5px" data-i18n="pp_set_section.confirm_password">Confirm password</div>
-          <input id="pp-confirm" type="password" autocomplete="new-password"
+          <div class="field-label" data-i18n="pp_set_section.confirm_password">Confirm password</div>
+          <input class="field-input" id="pp-confirm" type="password" autocomplete="new-password"
                  placeholder="Re-enter password"
-                 style="width:100%;box-sizing:border-box;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:8px 10px;font-size:13px;outline:none"
                  onkeydown="if(event.key==='Enter')savePasswordProtection()" data-i18n-attr="placeholder:pp_confirm.re_enter_password_ph">
         </div>
-        <div id="pp-error" style="display:none;font-size:12px;color:var(--danger)"></div>
+        <div id="pp-error" style="display:none"></div>
       </div>
-      <div style="display:flex;gap:8px;justify-content:flex-end">
+      <div class="dlg-actions">
         <button class="btn btn-ghost" onclick="closePasswordProtectModal()" data-i18n="pp_set_section.cancel">Cancel</button>
         <button class="btn btn-accent" onclick="savePasswordProtection()" data-i18n="pp_set_section.protect">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
@@ -931,11 +918,11 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 
     <!-- Already protected section -->
     <div id="pp-protected-section" style="display:none">
-      <div style="display:flex;align-items:center;gap:10px;background:rgba(232,255,87,.08);border:1px solid rgba(232,255,87,.25);border-radius:8px;padding:12px 14px;margin-bottom:18px">
+      <div class="pp-status">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-        <span style="font-size:13px;color:var(--accent)" data-i18n="pp_protected_section.this_document_is_password">This document is password protected</span>
+        <span class="pp-status-text" data-i18n="pp_protected_section.this_document_is_password">This document is password protected</span>
       </div>
-      <div style="display:flex;gap:8px;justify-content:flex-end">
+      <div class="dlg-actions">
         <button class="btn btn-ghost" onclick="closePasswordProtectModal()" data-i18n="pp_protected_section.close">Close</button>
         <button class="btn btn-ghost" onclick="showChangePassword()" data-i18n="pp_protected_section.change_password">Change Password</button>
         <button class="btn btn-danger" onclick="removePasswordProtection()" data-i18n="pp_protected_section.remove_protection">Remove Protection</button>
@@ -945,19 +932,18 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 </div>
 
 <!-- ── Open-PDF password dialog (for encrypted files) ── -->
-<div id="pw-open-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9900;align-items:center;justify-content:center">
-  <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:28px;max-width:360px;width:90%;box-shadow:0 24px 64px rgba(0,0,0,.5)">
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="color:var(--accent2);flex-shrink:0"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-      <span style="font-size:16px;font-weight:700" data-i18n="pw_open_modal.password_required">Password Required</span>
+<div class="dlg-overlay" id="pw-open-modal" style="display:none">
+  <div class="dlg">
+    <div class="dlg-head">
+      <svg class="dlg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      <span class="dlg-title" data-i18n="pw_open_modal.password_required">Password Required</span>
     </div>
-    <p id="pw-open-filename" style="font-size:12px;color:var(--text-dim);margin-bottom:16px;line-height:1.5"></p>
-    <input id="pw-open-input" type="password" autocomplete="current-password"
+    <p class="dlg-text" id="pw-open-filename"></p>
+    <input class="field-input" id="pw-open-input" type="password" autocomplete="current-password"
            placeholder="Enter password"
-           style="width:100%;box-sizing:border-box;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:8px 10px;font-size:13px;outline:none;margin-bottom:10px"
            onkeydown="if(event.key==='Enter')submitOpenPassword()" data-i18n-attr="placeholder:pw_open_input.enter_password_ph">
-    <div id="pw-open-error" style="display:none;font-size:12px;color:var(--danger);margin-bottom:10px"></div>
-    <div style="display:flex;gap:8px;justify-content:flex-end">
+    <div id="pw-open-error" style="display:none"></div>
+    <div class="dlg-actions">
       <button class="btn btn-ghost" onclick="cancelOpenPassword()" data-i18n="pw_open_modal.cancel">Cancel</button>
       <button class="btn btn-accent" onclick="submitOpenPassword()" data-i18n="pw_open_modal.open">Open</button>
     </div>
@@ -984,8 +970,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
   </div>
   <textarea id="annot-edit-text" placeholder="Comment text…" rows="5" data-i18n-attr="placeholder:annot_edit_text.comment_text_ph"></textarea>
   <div id="annot-edit-actions">
-    <button class="btn btn-ghost" id="annot-edit-delete" onclick="deleteAnnotEdit()"
-            style="margin-right:auto;color:var(--danger)" data-i18n="annot_edit_delete.delete">Delete</button>
+    <button class="btn btn-ghost" id="annot-edit-delete" onclick="deleteAnnotEdit()" data-i18n="annot_edit_delete.delete">Delete</button>
     <button class="btn btn-ghost" onclick="closeAnnotEdit()" data-i18n="annot_edit_actions.cancel">Cancel</button>
     <button class="btn" id="annot-edit-save" onclick="saveAnnotEdit()" data-i18n="annot_edit_save.save">Save</button>
   </div>
@@ -994,7 +979,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 <!-- Viewer tool context menu -->
 <!-- Text markup pop-up (v3.5): over a text selection it marks the words up;
      over a selected highlight/underline it recolours, changes kind, deletes.
-     Driven by viewer-panel.js (_tmShow*). -->
+     Driven by viewer-*.js (_tmShow*). -->
 <div id="tm-popup" role="toolbar" aria-label="Mark up text" data-i18n-attr="aria-label:tm.toolbar">
   <div class="tm-row">
     <button class="tm-btn" data-kind="Highlight" onmousedown="event.preventDefault()" onclick="_tmKind('Highlight')"
@@ -1007,11 +992,11 @@ window.addEventListener('load', function () { bootMark('window load event'); });
             title="Squiggly underline" aria-label="Squiggly underline" data-i18n-attr="title:tm.squiggly;aria-label:tm.squiggly"><span class="tm-g tm-g-sq">ab</span></button>
   </div>
   <div class="tm-row" id="tm-edit-row">
-    <button class="tm-sw" style="background:#ffeb00" onmousedown="event.preventDefault()" onclick="_tmColor([1,0.92,0])" title="Yellow" aria-label="Yellow" data-i18n-attr="title:tm.yellow;aria-label:tm.yellow"></button>
-    <button class="tm-sw" style="background:#4dd959" onmousedown="event.preventDefault()" onclick="_tmColor([0.3,0.85,0.35])" title="Green" aria-label="Green" data-i18n-attr="title:tm.green;aria-label:tm.green"></button>
-    <button class="tm-sw" style="background:#4099ff" onmousedown="event.preventDefault()" onclick="_tmColor([0.25,0.6,1])" title="Blue" aria-label="Blue" data-i18n-attr="title:tm.blue;aria-label:tm.blue"></button>
-    <button class="tm-sw" style="background:#ff73bf" onmousedown="event.preventDefault()" onclick="_tmColor([1,0.45,0.75])" title="Pink" aria-label="Pink" data-i18n-attr="title:tm.pink;aria-label:tm.pink"></button>
-    <button class="tm-sw" style="background:#db1a1a" onmousedown="event.preventDefault()" onclick="_tmColor([0.86,0.1,0.1])" title="Red" aria-label="Red" data-i18n-attr="title:tm.red;aria-label:tm.red"></button>
+    <button class="tm-sw tm-yellow" onmousedown="event.preventDefault()" onclick="_tmColor([1,0.92,0])" title="Yellow" aria-label="Yellow" data-i18n-attr="title:tm.yellow;aria-label:tm.yellow"></button>
+    <button class="tm-sw tm-green" onmousedown="event.preventDefault()" onclick="_tmColor([0.3,0.85,0.35])" title="Green" aria-label="Green" data-i18n-attr="title:tm.green;aria-label:tm.green"></button>
+    <button class="tm-sw tm-blue" onmousedown="event.preventDefault()" onclick="_tmColor([0.25,0.6,1])" title="Blue" aria-label="Blue" data-i18n-attr="title:tm.blue;aria-label:tm.blue"></button>
+    <button class="tm-sw tm-pink" onmousedown="event.preventDefault()" onclick="_tmColor([1,0.45,0.75])" title="Pink" aria-label="Pink" data-i18n-attr="title:tm.pink;aria-label:tm.pink"></button>
+    <button class="tm-sw tm-red" onmousedown="event.preventDefault()" onclick="_tmColor([0.86,0.1,0.1])" title="Red" aria-label="Red" data-i18n-attr="title:tm.red;aria-label:tm.red"></button>
     <span class="tm-sep"></span>
     <button class="tm-btn tm-del" onmousedown="event.preventDefault()" onclick="_tmDelete()"
             title="Delete" aria-label="Delete" data-i18n-attr="title:tm.delete;aria-label:tm.delete">
@@ -1155,9 +1140,9 @@ window.addEventListener('load', function () { bootMark('window load event'); });
     </div>
 
     <div class="pmodal-range">
-      <input type="text" id="print-range" placeholder="e.g. 1, 3, 10-12"
+      <input type="text" id="print-range" aria-label="Page range" placeholder="e.g. 1, 3, 10-12"
              autocomplete="off" spellcheck="false"
-             oninput="_printRangeInput()" onfocus="_printRangeActivate()" readonly data-i18n-attr="placeholder:print_range.e_g_1_3_ph">
+             oninput="_printRangeInput()" onfocus="_printRangeActivate()" readonly data-i18n-attr="placeholder:print_range.e_g_1_3_ph;aria-label:ui.page_range">
       <div class="pmodal-error" id="print-range-error"></div>
     </div>
 
@@ -1198,11 +1183,11 @@ window.addEventListener('load', function () { bootMark('window load event'); });
     <div class="logo-small"><span class="logo-name">Patchwork <span class="logo-accent">PDF</span></span><span class="logo-sep">&ndash;</span><span class="logo-role" data-i18n="sticky_top.layout">Layout</span></div>
   </div>
   <div class="header-actions">
-    <button class="btn btn-ghost" id="save-btn" onclick="saveDocument()" disabled title="Save the selected pages (all pages by default)" data-i18n="save_btn.save" data-i18n-attr="title:save_btn.save_the_selected_pages_tip">
+    <button data-shed="2" class="btn btn-ghost" id="save-btn" onclick="saveDocument()" disabled title="Save the selected pages (all pages by default)" data-i18n="save_btn.save" data-i18n-attr="title:save_btn.save_the_selected_pages_tip">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
       Save
     </button>
-    <button class="btn btn-ghost" onclick="switchToViewerFromLayout()" title="Return to viewer" data-i18n="sticky_top.return" data-i18n-attr="title:sticky_top.return_to_viewer_tip">
+    <button data-shed="2" class="btn btn-ghost" onclick="switchToViewerFromLayout()" title="Return to viewer" data-i18n="sticky_top.return" data-i18n-attr="title:sticky_top.return_to_viewer_tip">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="15 18 9 12 15 6"/></svg>
       Return
     </button>
@@ -1213,7 +1198,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
     <button class="btn btn-ghost btn-icon" onclick="openShortcutsOverlay()" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" data-i18n-attr="title:sticky_top.keyboard_shortcuts_tip;aria-label:sticky_top.keyboard_shortcuts_aria">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/></svg>
     </button>
-    <button class="btn btn-ghost" onclick="showAbout()" title="About Patchwork PDF" data-i18n="sticky_top.about" data-i18n-attr="title:sticky_top.about_patchwork_pdf_tip">
+    <button data-shed="1" class="btn btn-ghost" onclick="showAbout()" title="About Patchwork PDF" data-i18n="sticky_top.about" data-i18n-attr="title:sticky_top.about_patchwork_pdf_tip">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
       About
     </button>
@@ -1247,7 +1232,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
   <div class="tool-sep"></div>
 
   <!-- Add pages -->
-  <button class="btn btn-ghost" onclick="addFiles()" title="Add files to the end of the document" data-i18n="sticky_top.add_files" data-i18n-attr="title:sticky_top.add_files_tip">
+  <button data-shed="3" class="btn btn-ghost" onclick="addFiles()" title="Add files to the end of the document" data-i18n="sticky_top.add_files" data-i18n-attr="title:sticky_top.add_files_tip">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
     Add Files
   </button>
@@ -1255,11 +1240,11 @@ window.addEventListener('load', function () { bootMark('window load event'); });
   <div class="tool-sep"></div>
 
   <!-- Selection -->
-  <button class="btn btn-ghost" id="selectall-btn" onclick="selectAllPages()" disabled title="Check every page" data-i18n="selectall_btn.select_all" data-i18n-attr="title:selectall_btn.check_every_page_tip">
+  <button data-shed="1" class="btn btn-ghost" id="selectall-btn" onclick="selectAllPages()" disabled title="Check every page" data-i18n="selectall_btn.select_all" data-i18n-attr="title:selectall_btn.check_every_page_tip">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="2"/><polyline points="8 12 11 15 16 9"/></svg>
     Select All
   </button>
-  <button class="btn btn-ghost" id="deselectall-btn" onclick="deselectAllPages()" disabled title="Uncheck every page" data-i18n="deselectall_btn.deselect_all" data-i18n-attr="title:deselectall_btn.uncheck_every_page_tip">
+  <button data-shed="1" class="btn btn-ghost" id="deselectall-btn" onclick="deselectAllPages()" disabled title="Uncheck every page" data-i18n="deselectall_btn.deselect_all" data-i18n-attr="title:deselectall_btn.uncheck_every_page_tip">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>
     Deselect All
   </button>
@@ -1267,11 +1252,11 @@ window.addEventListener('load', function () { bootMark('window load event'); });
   <div class="tool-sep"></div>
 
   <!-- Acts on the checked pages (see the selection chip at the far right) -->
-  <button class="btn btn-ghost" id="rotate-cw-btn" onclick="rotateSelected(90)" disabled title="Rotate selected pages clockwise" data-i18n="rotate_cw_btn.rotate_cw" data-i18n-attr="title:rotate_cw_btn.rotate_selected_pages_clockwise_tip">
+  <button data-shed="1" class="btn btn-ghost" id="rotate-cw-btn" onclick="rotateSelected(90)" disabled title="Rotate selected pages clockwise" data-i18n="rotate_cw_btn.rotate_cw" data-i18n-attr="title:rotate_cw_btn.rotate_selected_pages_clockwise_tip">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38"/></svg>
     Rotate CW
   </button>
-  <button class="btn btn-ghost" id="rotate-ccw-btn" onclick="rotateSelected(-90)" disabled title="Rotate selected pages counter-clockwise" data-i18n="rotate_ccw_btn.rotate_ccw" data-i18n-attr="title:rotate_ccw_btn.rotate_selected_pages_counter_tip">
+  <button data-shed="1" class="btn btn-ghost" id="rotate-ccw-btn" onclick="rotateSelected(-90)" disabled title="Rotate selected pages counter-clockwise" data-i18n="rotate_ccw_btn.rotate_ccw" data-i18n-attr="title:rotate_ccw_btn.rotate_selected_pages_counter_tip">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2.5 2v6h6M2.66 15.57a10 10 0 1 0 .57-8.38"/></svg>
     Rotate CCW
   </button>
@@ -1281,11 +1266,11 @@ window.addEventListener('load', function () { bootMark('window load event'); });
   <button class="btn btn-ghost btn-icon" id="move-back-btn" onclick="moveSelectedToBack()" disabled aria-label="Move to Back" title="Move selected pages to the back" data-i18n-attr="aria-label:move_back_btn.move_to_back;title:move_back_btn.move_selected_to_back_tip">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="20" x2="20" y2="20"/><line x1="12" y1="3" x2="12" y2="15"/><polyline points="8 11 12 15 16 11"/></svg>
   </button>
-  <button class="btn btn-ghost" id="compress-btn" onclick="showCompress()" disabled title="Compress selected pages" data-i18n="compress_btn.compress" data-i18n-attr="title:compress_btn.compress_selected_pages_tip">
+  <button data-shed="2" class="btn btn-ghost" id="compress-btn" onclick="showCompress()" disabled title="Compress selected pages" data-i18n="compress_btn.compress" data-i18n-attr="title:compress_btn.compress_selected_pages_tip">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="10" y1="20" x2="21" y2="9"/><line x1="3" y1="15" x2="14" y2="4"/></svg>
     Compress
   </button>
-  <button class="btn btn-ghost" id="delete-sel-btn" onclick="deleteSelectedPages()" disabled title="Delete selected pages" data-i18n="delete_sel_btn.delete" data-i18n-attr="title:delete_sel_btn.delete_selected_pages_tip">
+  <button data-shed="3" class="btn btn-ghost" id="delete-sel-btn" onclick="deleteSelectedPages()" disabled title="Delete selected pages" data-i18n="delete_sel_btn.delete" data-i18n-attr="title:delete_sel_btn.delete_selected_pages_tip">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>
     Delete
   </button>
@@ -1293,11 +1278,11 @@ window.addEventListener('load', function () { bootMark('window load event'); });
   <div class="tool-sep"></div>
 
   <!-- Whole-document -->
-  <button class="btn btn-ghost" id="export-btn" onclick="showExportModal()" disabled title="Export every page to Word or Excel" data-i18n="export_btn.export_as" data-i18n-attr="title:export_btn.export_as_tip">
+  <button data-shed="2" class="btn btn-ghost" id="export-btn" onclick="showExportModal()" disabled title="Export every page to Word or Excel" data-i18n="export_btn.export_as" data-i18n-attr="title:export_btn.export_as_tip">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
     Export As
   </button>
-  <button class="btn btn-ghost" id="hf-btn" onclick="showHFModal()" disabled title="Stamp a header and footer on every page" data-i18n="hf_btn.header_footer" data-i18n-attr="title:hf_btn.header_footer_tip">
+  <button data-shed="2" class="btn btn-ghost" id="hf-btn" onclick="showHFModal()" disabled title="Stamp a header and footer on every page" data-i18n="hf_btn.header_footer" data-i18n-attr="title:hf_btn.header_footer_tip">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="5" x2="21" y2="5"/><line x1="3" y1="19" x2="21" y2="19"/><rect x="3" y="8" width="18" height="8" rx="1"/></svg>
     Header / Footer
   </button>
@@ -1306,12 +1291,12 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 
   <!-- Clear All is the most destructive control in the app: it gets its own
        island here rather than sitting beside Save in the header. -->
-  <button class="btn btn-ghost" id="clear-all-btn" onclick="clearAll()" disabled title="Remove all pages" data-i18n="sticky_top.clear_all" data-i18n-attr="title:sticky_top.remove_all_pages_tip">
+  <button data-shed="3" class="btn btn-ghost" id="clear-all-btn" onclick="clearAll()" disabled title="Remove all pages" data-i18n="sticky_top.clear_all" data-i18n-attr="title:sticky_top.remove_all_pages_tip">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>
     Clear All
   </button>
 
-  <div style="flex:1"></div>
+  <div class="flex-fill"></div>
 
   <!-- Selection state — the scope every selection-scoped button above acts on.
        Sticky, so a narrow window scrolls the buttons under it and never hides it. -->
@@ -1327,7 +1312,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 </div>
 
 <!-- Compact drop bar — visible when pages are loaded, stays frozen at top -->
-<div id="compact-dropbar"
+<div id="compact-dropbar" role="button" tabindex="0"
   ondragover="handleCompactDragOver(event)"
   ondragleave="handleCompactDragLeave(event)"
   ondrop="handleCompactDrop(event)"
@@ -1356,7 +1341,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
     </div>
     <div class="drop-title" data-i18n="drop_zone.drop_files_here">Drop files here</div>
     <div class="drop-sub" data-i18n="drop_zone.formats_hint">PDF, Word, Excel, OpenDocument or text &mdash; you can add multiple files at once</div>
-    <button class="btn btn-accent" style="pointer-events:none" data-i18n="drop_zone.choose_files">Choose Files</button>
+    <button class="btn btn-accent click-through" data-i18n="drop_zone.choose_files">Choose Files</button>
 
 
   </div>
@@ -1366,9 +1351,9 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 
   <!-- Empty hint -->
   <div id="empty-state">
-    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" style="color:var(--border); margin-bottom:16px"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-    <p style="font-size:16px; font-weight:600; margin-bottom:6px" data-i18n="empty_state.no_pages_yet">No pages yet</p>
-    <p style="font-size:13px" data-i18n="empty_state.upload_pdf_files_above">Upload PDF files above to get started</p>
+    <svg class="grid-empty-icon" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+    <p class="grid-empty-title" data-i18n="empty_state.no_pages_yet">No pages yet</p>
+    <p class="text-md" data-i18n="empty_state.upload_pdf_files_above">Upload PDF files above to get started</p>
   </div>
 </main>
 
@@ -1436,70 +1421,68 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 </div>
 
 <!-- Insert Blank Page modal -->
-<div id="insert-blank-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:200;align-items:center;justify-content:center" onclick="if(event.target===this)closeInsertBlankModal()">
-  <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:28px;max-width:420px;width:90%;box-shadow:0 24px 64px rgba(0,0,0,.5)">
-    <div style="font-size:16px;font-weight:700;margin-bottom:6px;display:flex;align-items:center;gap:9px">
+<div class="dlg-overlay" id="insert-blank-modal" style="display:none" onclick="if(event.target===this)closeInsertBlankModal()">
+  <div class="dlg">
+    <div class="dlg-title dlg-title-row">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
       <span id="insert-blank-title" data-i18n="insert_blank_title.insert_blank_page">Insert Blank Page</span>
     </div>
-    <p style="font-size:12px;color:var(--text-dim);margin-bottom:18px;line-height:1.5" data-i18n="insert_blank_modal.choose_the_size_for">Choose the size for the blank page.</p>
+    <p class="dlg-text" data-i18n="insert_blank_modal.choose_the_size_for">Choose the size for the blank page.</p>
 
     <!-- Size options -->
-    <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:16px">
+    <div class="dlg-stack">
       <!-- Match reference page — always first and default -->
-      <label id="insert-size-match-lbl" style="display:flex;align-items:center;gap:12px;padding:10px 14px;border:2px solid var(--accent);border-radius:8px;cursor:pointer;background:rgba(232,255,87,.06)">
-        <input type="radio" name="insert-size" value="match" checked style="accent-color:var(--accent);width:15px;height:15px">
+      <label id="insert-size-match-lbl">
+        <input class="opt-radio" type="radio" name="insert-size" value="match" checked>
         <div>
-          <div style="font-size:13px;font-weight:600" data-i18n="insert_size_match_lbl.match_selected_page">Match selected page</div>
-          <div id="insert-match-dims" style="font-size:11px;color:var(--text-dim);margin-top:1px"></div>
+          <div class="opt-title opt-title-sm" data-i18n="insert_size_match_lbl.match_selected_page">Match selected page</div>
+          <div id="insert-match-dims"></div>
         </div>
       </label>
 
       <!-- Preset grid -->
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
-        <label style="display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--border);border-radius:7px;cursor:pointer">
-          <input type="radio" name="insert-size" value="a4p" style="accent-color:var(--accent);width:14px;height:14px">
-          <span style="font-size:13px" data-i18n="insert_blank_modal.a4_portrait">A4 Portrait</span>
+      <div class="opt-grid">
+        <label class="opt-tile">
+          <input class="opt-radio-sm" type="radio" name="insert-size" value="a4p">
+          <span class="text-md" data-i18n="insert_blank_modal.a4_portrait">A4 Portrait</span>
         </label>
-        <label style="display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--border);border-radius:7px;cursor:pointer">
-          <input type="radio" name="insert-size" value="a4l" style="accent-color:var(--accent);width:14px;height:14px">
-          <span style="font-size:13px" data-i18n="insert_blank_modal.a4_landscape">A4 Landscape</span>
+        <label class="opt-tile">
+          <input class="opt-radio-sm" type="radio" name="insert-size" value="a4l">
+          <span class="text-md" data-i18n="insert_blank_modal.a4_landscape">A4 Landscape</span>
         </label>
-        <label style="display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--border);border-radius:7px;cursor:pointer">
-          <input type="radio" name="insert-size" value="a3p" style="accent-color:var(--accent);width:14px;height:14px">
-          <span style="font-size:13px" data-i18n="insert_blank_modal.a3_portrait">A3 Portrait</span>
+        <label class="opt-tile">
+          <input class="opt-radio-sm" type="radio" name="insert-size" value="a3p">
+          <span class="text-md" data-i18n="insert_blank_modal.a3_portrait">A3 Portrait</span>
         </label>
-        <label style="display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--border);border-radius:7px;cursor:pointer">
-          <input type="radio" name="insert-size" value="ltp" style="accent-color:var(--accent);width:14px;height:14px">
-          <span style="font-size:13px" data-i18n="insert_blank_modal.letter_portrait">Letter Portrait</span>
+        <label class="opt-tile">
+          <input class="opt-radio-sm" type="radio" name="insert-size" value="ltp">
+          <span class="text-md" data-i18n="insert_blank_modal.letter_portrait">Letter Portrait</span>
         </label>
-        <label style="display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--border);border-radius:7px;cursor:pointer">
-          <input type="radio" name="insert-size" value="ltl" style="accent-color:var(--accent);width:14px;height:14px">
-          <span style="font-size:13px" data-i18n="insert_blank_modal.letter_landscape">Letter Landscape</span>
+        <label class="opt-tile">
+          <input class="opt-radio-sm" type="radio" name="insert-size" value="ltl">
+          <span class="text-md" data-i18n="insert_blank_modal.letter_landscape">Letter Landscape</span>
         </label>
-        <label style="display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--border);border-radius:7px;cursor:pointer">
-          <input type="radio" name="insert-size" value="legal" style="accent-color:var(--accent);width:14px;height:14px">
-          <span style="font-size:13px" data-i18n="insert_blank_modal.legal_portrait">Legal Portrait</span>
+        <label class="opt-tile">
+          <input class="opt-radio-sm" type="radio" name="insert-size" value="legal">
+          <span class="text-md" data-i18n="insert_blank_modal.legal_portrait">Legal Portrait</span>
         </label>
-        <label style="display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--border);border-radius:7px;cursor:pointer">
-          <input type="radio" name="insert-size" value="custom" style="accent-color:var(--accent);width:14px;height:14px">
-          <span style="font-size:13px" data-i18n="insert_blank_modal.custom">Custom&hellip;</span>
+        <label class="opt-tile">
+          <input class="opt-radio-sm" type="radio" name="insert-size" value="custom">
+          <span class="text-md" data-i18n="insert_blank_modal.custom">Custom&hellip;</span>
         </label>
       </div>
 
       <!-- Custom size inputs -->
-      <div id="insert-custom-row" style="display:none;align-items:center;gap:8px;padding:10px 14px;background:var(--surface2);border-radius:7px;font-size:13px;color:var(--text-dim)">
+      <div id="insert-custom-row" style="display:none">
         <span data-i18n="insert_custom_row.width">Width</span>
-        <input id="insert-custom-w" type="number" value="210" min="10" max="2000"
-               style="width:70px;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:5px;padding:5px 7px;font-size:13px">
+        <input class="size-input" id="insert-custom-w" type="number" value="210" min="10" max="2000">
         <span>×</span>
-        <input id="insert-custom-h" type="number" value="297" min="10" max="2000"
-               style="width:70px;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:5px;padding:5px 7px;font-size:13px">
+        <input class="size-input" id="insert-custom-h" type="number" value="297" min="10" max="2000">
         <span data-i18n="insert_custom_row.mm">mm</span>
       </div>
     </div>
 
-    <div style="display:flex;gap:8px;justify-content:flex-end">
+    <div class="dlg-actions">
       <button class="btn btn-ghost" onclick="closeInsertBlankModal()" data-i18n="insert_blank_modal.cancel">Cancel</button>
       <button class="btn btn-accent" onclick="doInsertBlank()" data-i18n="insert_blank_modal.insert">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
@@ -1510,7 +1493,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 </div>
 
 <!-- Compress Modal -->
-<div id="compress-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:200;align-items:center;justify-content:center" onclick="if(event.target===this)hideCompress()">
+<div class="dlg-overlay" id="compress-modal" style="display:none" onclick="if(event.target===this)hideCompress()">
   <div class="cmp-box" role="dialog" aria-modal="true" aria-labelledby="cmp-title">
     <div class="cmp-main">
       <div id="cmp-title" class="cmp-title">
@@ -1554,7 +1537,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
       <p class="cmp-warn" data-i18n="compress_modal.undo_note">Compression can't be undone. Save a copy first if you may need the original quality.</p>
       <div class="cmp-actions">
         <button class="btn btn-ghost" id="cmp-preview-btn" onclick="toggleCompressPreview()" data-i18n="compress_modal.preview">Preview a page</button>
-        <span style="flex:1"></span>
+        <span class="flex-fill"></span>
         <button class="btn btn-ghost" onclick="hideCompress()" data-i18n="compress_modal.cancel">Cancel</button>
         <button class="btn btn-accent" id="cmp-go" onclick="doCompress()">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/></svg>
@@ -1565,7 +1548,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
     <div id="cmp-preview" class="cmp-preview" style="display:none">
       <div class="cmp-pv-head">
         <span id="cmp-pv-page" class="cmp-pv-page"></span>
-        <span style="flex:1"></span>
+        <span class="flex-fill"></span>
         <button class="btn btn-ghost" id="cmp-pv-zoom" onclick="compressPreviewZoom()" data-i18n="compress_modal.zoom">Zoom in</button>
       </div>
       <div class="cmp-pv-pair">
@@ -1578,37 +1561,37 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 </div>
 
 <!-- Export As Modal -->
-<div id="export-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:200;align-items:center;justify-content:center" onclick="if(event.target===this)hideExportModal()">
-  <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:28px;max-width:400px;width:90%;box-shadow:0 24px 64px rgba(0,0,0,.5)">
-    <div style="font-size:16px;font-weight:600;margin-bottom:8px;display:flex;align-items:center;gap:8px" data-i18n="export_modal.export_as">
+<div class="dlg-overlay" id="export-modal" style="display:none" onclick="if(event.target===this)hideExportModal()">
+  <div class="dlg">
+    <div class="dlg-title dlg-title-row" data-i18n="export_modal.export_as">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
       Export As
     </div>
-    <p style="font-size:13px;color:var(--text-dim);margin-bottom:20px;line-height:1.6" data-i18n="export_modal.export_every_page_to">Export every page to the chosen format. Word can extract editable text and images from native PDFs and OCR text from scanned pages; anything else falls back to a full-page image.</p>
-    <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:22px">
-      <label style="display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--border);border-radius:8px;cursor:pointer;transition:border-color 0.15s" id="export-opt-word" onclick="selectExportFmt('word')">
-        <input type="radio" name="export-fmt" value="word" checked style="accent-color:var(--accent);width:15px;height:15px">
+    <p class="dlg-text" data-i18n="export_modal.export_every_page_to">Export every page to the chosen format. Word can extract editable text and images from native PDFs and OCR text from scanned pages; anything else falls back to a full-page image.</p>
+    <div class="dlg-stack">
+      <label class="opt-card" id="export-opt-word" onclick="selectExportFmt('word')">
+        <input class="opt-radio" type="radio" name="export-fmt" value="word" checked>
         <div>
-          <div style="font-size:14px;font-weight:600" data-i18n="export_opt_word.word_document">Word Document</div>
-          <div style="font-size:12px;color:var(--text-dim);margin-top:2px" data-i18n="export_opt_word.desc">.docx — editable text &amp; images from native PDFs</div>
+          <div class="opt-title" data-i18n="export_opt_word.word_document">Word Document</div>
+          <div class="opt-desc" data-i18n="export_opt_word.desc">.docx — editable text &amp; images from native PDFs</div>
         </div>
       </label>
-      <label style="display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--border);border-radius:8px;cursor:pointer;transition:border-color 0.15s" id="export-opt-excel" onclick="selectExportFmt('excel')">
-        <input type="radio" name="export-fmt" value="excel" style="accent-color:var(--accent);width:15px;height:15px">
+      <label class="opt-card" id="export-opt-excel" onclick="selectExportFmt('excel')">
+        <input class="opt-radio" type="radio" name="export-fmt" value="excel">
         <div>
-          <div style="font-size:14px;font-weight:600" data-i18n="export_opt_excel.excel_spreadsheet">Excel Spreadsheet</div>
-          <div style="font-size:12px;color:var(--text-dim);margin-top:2px" data-i18n="export_opt_excel.xlsx_tables_desc">.xlsx — finds tables in the document, one per sheet tab</div>
+          <div class="opt-title" data-i18n="export_opt_excel.excel_spreadsheet">Excel Spreadsheet</div>
+          <div class="opt-desc" data-i18n="export_opt_excel.xlsx_tables_desc">.xlsx — finds tables in the document, one per sheet tab</div>
         </div>
       </label>
     </div>
-    <label id="export-editable-row" style="display:flex;align-items:flex-start;gap:10px;padding:11px 14px;margin-bottom:22px;border:1px dashed var(--border);border-radius:8px;cursor:pointer">
-      <input type="checkbox" id="export-editable" checked style="accent-color:var(--accent);width:15px;height:15px;margin-top:2px">
+    <label id="export-editable-row">
+      <input type="checkbox" id="export-editable" checked>
       <div>
-        <div style="font-size:13px;font-weight:600" data-i18n="export_editable_row.editable_text_where_possible">Editable text (where possible)</div>
-        <div style="font-size:11px;color:var(--text-dim);margin-top:2px" data-i18n="export_editable_row.extract_editable_text_and">Extract editable text and embedded images from native PDF pages, and OCR text from scanned pages. Turn off to embed every page as an image.</div>
+        <div class="opt-title opt-title-sm" data-i18n="export_editable_row.editable_text_where_possible">Editable text (where possible)</div>
+        <div class="opt-desc opt-desc-sm" data-i18n="export_editable_row.extract_editable_text_and">Extract editable text and embedded images from native PDF pages, and OCR text from scanned pages. Turn off to embed every page as an image.</div>
       </div>
     </label>
-    <div style="display:flex;gap:8px;justify-content:flex-end">
+    <div class="dlg-actions">
       <button class="btn btn-ghost" onclick="hideExportModal()" data-i18n="export_modal.cancel">Cancel</button>
       <button class="btn btn-accent" onclick="doExport()" data-i18n="export_modal.choose_location">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -1619,75 +1602,75 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 </div>
 
 <!-- Header / Footer Modal -->
-<div id="hf-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:200;align-items:center;justify-content:center" onclick="if(event.target===this)hideHFModal()">
-  <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:28px;max-width:560px;width:95%;box-shadow:0 24px 64px rgba(0,0,0,.5);max-height:90vh;overflow-y:auto">
-    <div style="font-size:16px;font-weight:600;margin-bottom:6px;display:flex;align-items:center;gap:8px" data-i18n="hf_modal.header_footer_title">
+<div class="dlg-overlay" id="hf-modal" style="display:none" onclick="if(event.target===this)hideHFModal()">
+  <div class="dlg">
+    <div class="dlg-title dlg-title-row" data-i18n="hf_modal.header_footer_title">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="5" x2="21" y2="5"/><line x1="3" y1="19" x2="21" y2="19"/><rect x="3" y="8" width="18" height="8" rx="1"/></svg>
       Header &amp; Footer
     </div>
-    <p style="font-size:12px;color:var(--text-dim);margin-bottom:16px;line-height:1.5" data-i18n="hf_modal.tokens">Tokens: <code style="background:var(--surface2);padding:1px 5px;border-radius:3px;font-size:11px">{page}</code> <code style="background:var(--surface2);padding:1px 5px;border-radius:3px;font-size:11px">{total}</code> <code style="background:var(--surface2);padding:1px 5px;border-radius:3px;font-size:11px">{date}</code> <code style="background:var(--surface2);padding:1px 5px;border-radius:3px;font-size:11px">{filename}</code></p>
+    <p class="dlg-text" data-i18n="hf_modal.tokens">Tokens: <code class="token">{page}</code> <code class="token">{total}</code> <code class="token">{date}</code> <code class="token">{filename}</code></p>
 
     <!-- Header row -->
-    <div style="font-size:12px;font-weight:600;color:var(--text-dim);text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px" data-i18n="hf_modal.header">Header</div>
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:16px">
+    <div class="hf-heading" data-i18n="hf_modal.header">Header</div>
+    <div class="hf-row">
       <div>
-        <div style="font-size:11px;color:var(--text-dim);margin-bottom:4px" data-i18n="hf_modal.left">Left</div>
-        <input id="hf-h-left" type="text" placeholder="e.g. {filename}" style="width:100%;box-sizing:border-box;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:6px 8px;font-size:12px" data-i18n-attr="placeholder:hf_h_left.e_g_filename_ph">
+        <div class="field-label field-label-sm" data-i18n="hf_modal.left">Left</div>
+        <input class="hf-input hf-input-wide" id="hf-h-left" type="text" placeholder="e.g. {filename}" data-i18n-attr="placeholder:hf_h_left.e_g_filename_ph">
       </div>
       <div>
-        <div style="font-size:11px;color:var(--text-dim);margin-bottom:4px" data-i18n="hf_modal.centre">Centre</div>
-        <input id="hf-h-centre" type="text" placeholder="e.g. My Company" style="width:100%;box-sizing:border-box;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:6px 8px;font-size:12px" data-i18n-attr="placeholder:hf_h_centre.e_g_my_company_ph">
+        <div class="field-label field-label-sm" data-i18n="hf_modal.centre">Centre</div>
+        <input class="hf-input hf-input-wide" id="hf-h-centre" type="text" placeholder="e.g. My Company" data-i18n-attr="placeholder:hf_h_centre.e_g_my_company_ph">
       </div>
       <div>
-        <div style="font-size:11px;color:var(--text-dim);margin-bottom:4px" data-i18n="hf_modal.right">Right</div>
-        <input id="hf-h-right" type="text" placeholder="e.g. {date}" style="width:100%;box-sizing:border-box;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:6px 8px;font-size:12px" data-i18n-attr="placeholder:hf_h_right.e_g_date_ph">
+        <div class="field-label field-label-sm" data-i18n="hf_modal.right">Right</div>
+        <input class="hf-input hf-input-wide" id="hf-h-right" type="text" placeholder="e.g. {date}" data-i18n-attr="placeholder:hf_h_right.e_g_date_ph">
       </div>
     </div>
 
     <!-- Footer row -->
-    <div style="font-size:12px;font-weight:600;color:var(--text-dim);text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px" data-i18n="hf_modal.footer">Footer</div>
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:18px">
+    <div class="hf-heading" data-i18n="hf_modal.footer">Footer</div>
+    <div class="hf-row">
       <div>
-        <div style="font-size:11px;color:var(--text-dim);margin-bottom:4px" data-i18n="hf_modal.left">Left</div>
-        <input id="hf-f-left" type="text" placeholder="" style="width:100%;box-sizing:border-box;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:6px 8px;font-size:12px">
+        <div class="field-label field-label-sm" data-i18n="hf_modal.left">Left</div>
+        <input class="hf-input hf-input-wide" id="hf-f-left" type="text" placeholder="">
       </div>
       <div>
-        <div style="font-size:11px;color:var(--text-dim);margin-bottom:4px" data-i18n="hf_modal.centre">Centre</div>
-        <input id="hf-f-centre" type="text" placeholder="Page {page} of {total}" style="width:100%;box-sizing:border-box;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:6px 8px;font-size:12px" data-i18n-attr="placeholder:hf_f_centre.page_page_of_total_ph">
+        <div class="field-label field-label-sm" data-i18n="hf_modal.centre">Centre</div>
+        <input class="hf-input hf-input-wide" id="hf-f-centre" type="text" placeholder="Page {page} of {total}" data-i18n-attr="placeholder:hf_f_centre.page_page_of_total_ph">
       </div>
       <div>
-        <div style="font-size:11px;color:var(--text-dim);margin-bottom:4px" data-i18n="hf_modal.right">Right</div>
-        <input id="hf-f-right" type="text" placeholder="" style="width:100%;box-sizing:border-box;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:6px 8px;font-size:12px">
+        <div class="field-label field-label-sm" data-i18n="hf_modal.right">Right</div>
+        <input class="hf-input hf-input-wide" id="hf-f-right" type="text" placeholder="">
       </div>
     </div>
 
     <!-- Style controls -->
-    <div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:18px;align-items:center">
-      <div style="display:flex;align-items:center;gap:7px;font-size:13px;color:var(--text-dim)" data-i18n="hf_modal.font">
+    <div class="hf-controls">
+      <label class="hf-ctl" data-i18n="hf_modal.font">
         Font
-        <select id="hf-font" style="background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:5px 8px;font-size:12px">
+        <select class="hf-input" id="hf-font">
           <option value="Helvetica" data-i18n="hf_font.helvetica">Helvetica</option>
           <option value="Times-Roman" data-i18n="hf_font.times_roman">Times Roman</option>
           <option value="Courier" data-i18n="hf_font.courier">Courier</option>
         </select>
-      </div>
-      <div style="display:flex;align-items:center;gap:7px;font-size:13px;color:var(--text-dim)" data-i18n="hf_modal.size">
+      </label>
+      <label class="hf-ctl" data-i18n="hf_modal.size">
         Size
-        <input id="hf-size" type="number" value="10" min="6" max="24" style="width:54px;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:5px 8px;font-size:12px">
-        <span style="font-size:12px" data-i18n="hf_modal.pt">pt</span>
-      </div>
-      <div style="display:flex;align-items:center;gap:7px;font-size:13px;color:var(--text-dim)" data-i18n="hf_modal.colour">
+        <input class="hf-input hf-input-num" id="hf-size" type="number" value="10" min="6" max="24">
+        <span class="text-sm" data-i18n="hf_modal.pt">pt</span>
+      </label>
+      <label class="hf-ctl" data-i18n="hf_modal.colour">
         Colour
-        <input id="hf-color" type="color" value="#000000" style="width:36px;height:28px;border:1px solid var(--border);border-radius:6px;background:var(--surface2);cursor:pointer;padding:2px">
-      </div>
-      <div style="display:flex;align-items:center;gap:7px;font-size:13px;color:var(--text-dim)" data-i18n="hf_modal.margin">
+        <input id="hf-color" type="color" value="#000000">
+      </label>
+      <label class="hf-ctl" data-i18n="hf_modal.margin">
         Margin
-        <input id="hf-margin" type="number" value="18" min="4" max="80" style="width:54px;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:5px 8px;font-size:12px">
-        <span style="font-size:12px" data-i18n="hf_modal.pt">pt</span>
-      </div>
+        <input class="hf-input hf-input-num" id="hf-margin" type="number" value="18" min="4" max="80">
+        <span class="text-sm" data-i18n="hf_modal.pt">pt</span>
+      </label>
     </div>
 
-    <div style="display:flex;gap:8px;justify-content:flex-end">
+    <div class="dlg-actions">
       <button class="btn btn-ghost" onclick="hideHFModal()" data-i18n="hf_modal.cancel">Cancel</button>
       <button class="btn btn-accent" onclick="applyHeaderFooter()" data-i18n="hf_modal.apply_to_all_pages">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="3" y1="5" x2="21" y2="5"/><line x1="3" y1="19" x2="21" y2="19"/><rect x="3" y="8" width="18" height="8" rx="1"/></svg>
@@ -1730,7 +1713,10 @@ window.addEventListener('load', function () { bootMark('window load event'); });
       <span class="mi-left" data-i18n="file_menu.open">Open…</span><span class="menu-shortcut">Ctrl+O</span>
     </div>
     <div class="menu-item" role="menuitem" data-action="save" data-needs-doc onclick="fileMenuAction('save')">
-      <span class="mi-left" data-i18n="file_menu.save">Save…</span><span class="menu-shortcut">Ctrl+S</span>
+      <span class="mi-left" data-i18n="file_menu.save">Save</span><span class="menu-shortcut">Ctrl+S</span>
+    </div>
+    <div class="menu-item" role="menuitem" data-action="save-as" data-needs-doc onclick="fileMenuAction('save-as')">
+      <span class="mi-left" data-i18n="file_menu.save_as">Save As…</span><span class="menu-shortcut">Ctrl+Shift+S</span>
     </div>
     <div class="menu-item" role="menuitem" data-action="close" data-needs-tabs onclick="fileMenuAction('close')">
       <span class="mi-left" data-i18n="file_menu.close_tab">Close tab</span><span class="menu-shortcut">Ctrl+W</span>
@@ -1757,7 +1743,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 <div id="about-modal" onclick="if(event.target===this)closeAbout()">
   <div class="about-box" role="dialog" aria-modal="true" aria-labelledby="about-title">
     <div class="about-logo-mark">
-      <img src="/favicon.ico" alt="Patchwork PDF" style="width:64px;height:64px;object-fit:contain">
+      <img class="about-logo" src="/favicon.ico" alt="Patchwork PDF">
     </div>
     <div class="about-title" id="about-title">Patchwork<span>PDF</span></div>
     <div class="about-version" id="about-version">Version &mdash; 2026</div>
@@ -1768,7 +1754,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
     <div class="about-divider"></div>
     <div class="about-credit" data-i18n="about_modal.written_by">Written by <strong id="about-publisher">Gareth Finch</strong> &mdash; <span id="about-year">2026</span></div>
     <br>
-    <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-bottom:10px">
+    <div class="about-links">
       <button class="btn btn-ghost" onclick="openBundledFile('PatchworkPDF_Manual.pdf')" title="Open the user manual" data-i18n="about_modal.manual" data-i18n-attr="title:about_modal.open_the_user_manual_tip">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
         Manual
@@ -1882,9 +1868,9 @@ window.addEventListener('load', function () { bootMark('window load event'); });
   <div class="cp-box" role="dialog" aria-modal="true" aria-label="Command palette" data-i18n-attr="aria-label:command_palette.command_palette_aria">
     <div class="cp-input-wrap">
       <svg class="cp-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-      <input id="cp-input" type="text" placeholder="Search actions…" autocomplete="off" spellcheck="false"
+      <input id="cp-input" aria-label="Command palette" type="text" placeholder="Search actions…" autocomplete="off" spellcheck="false"
              role="combobox" aria-controls="cp-list" aria-expanded="true"
-             oninput="_cpOnInput()" onkeydown="_cpOnKey(event)" data-i18n-attr="placeholder:cp_input.search_actions_ph">
+             oninput="_cpOnInput()" onkeydown="_cpOnKey(event)" data-i18n-attr="placeholder:cp_input.search_actions_ph;aria-label:command_palette.command_palette_aria">
     </div>
     <div class="cp-list" id="cp-list" role="listbox"></div>
     <div class="cp-foot">
@@ -1903,24 +1889,30 @@ window.addEventListener('load', function () { bootMark('window load event'); });
      NOTE: every translated element here holds ONE plain text run.  i18n.js sets
      textContent, so inline markup inside a data-i18n element is escaped and
      duplicated — put emphasis in its own element or leave it out. -->
-<div id="whats-new-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:10003;align-items:center;justify-content:center">
-  <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:24px 24px 18px;max-width:520px;width:92%;box-shadow:0 24px 64px rgba(0,0,0,.5);max-height:82vh;overflow-y:auto">
-    <div style="font-size:16px;font-weight:600;margin-bottom:4px;color:var(--text)" data-i18n="whats_new.title">What's new in this version</div>
-    <div style="font-size:12px;color:var(--text-dim);margin-bottom:14px" data-i18n="whats_new.subtitle">Version 3.6 opens large linked documents much faster, makes Compress far more effective, and fixes editing text on drawings from Revit, AutoCAD and other CAD programs.</div>
+<div class="dlg-overlay" id="whats-new-modal" style="display:none">
+  <div class="dlg">
+    <div class="dlg-title" data-i18n="whats_new.title">What's new in this version</div>
+    <div class="whats-new-sub" data-i18n="whats_new.subtitle">Version 3.7 is about trust: what you open, type and protect is still there after you save or print.</div>
 
-    <div style="font-size:13px;color:var(--text);line-height:1.65">
-      <ul style="margin:0 0 14px 18px;padding:0">
-        <li data-i18n="whats_new.v36_item_open_speed">Opening files: manuals and other long documents with many internal links (a linked table of contents or index) open many times faster — a 180-page manual took over 40 seconds and now opens in a few.</li>
-        <li data-i18n="whats_new.v36_item_cad_origin">Edit text: on drawings exported from Revit, AutoCAD and other CAD programs, much of the text — often the whole title block, revision included — could not be edited. All of it can now, and words read from images (OCR) now line up with the page.</li>
-        <li data-i18n="whats_new.v36_item_compress">Compress (Layout) has been rebuilt: presets named for what the file is for (Email, Screen reading, Print), each showing the size the saved file will have, a before-and-after page preview, and much smaller files. Pictures in CMYK colour no longer turn black, and saving no longer makes files larger.</li>
-        <li data-i18n="whats_new.v36_item_diagnostics">Troubleshooting: About › Diagnostics shows memory use, how long pages wait to render, system details and a live view of the log, and can save a support bundle to send with a bug report.</li>
+    <!-- The text scrolls; the button never leaves the screen. -->
+    <div class="whats-new-body">
+      <ul class="whats-new-list">
+        <li data-i18n="whats_new.v37_item_password">Passwords: a protected PDF opened by double-clicking could be saved again without its password. It now stays protected, keeps its bookmarks and properties, and if protection ever cannot be applied, saving stops and tells you.</li>
+        <li data-i18n="whats_new.v37_item_safe_save">Saving is safer: if a save fails part-way (a full disk, a lost network drive), the file you already had is left untouched.</li>
+        <li data-i18n="whats_new.v37_item_links">Links inside a document, such as a table of contents or index, keep working after you save, even if you move pages.</li>
+        <li data-i18n="whats_new.v37_item_print_forms">Printing now includes what you have typed into form fields.</li>
+        <li data-i18n="whats_new.v37_item_header_footer">Headers and footers (Layout): accented letters print correctly, text sits upright at the top and bottom of rotated or cropped pages, and Undo in the Viewer removes it from every page at once.</li>
+        <li data-i18n="whats_new.v37_item_save">Save and Save As are now separate: Save asks where the first time, then writes to that same file. Your original is never replaced unless you choose it.</li>
+        <li data-i18n="whats_new.v37_item_screen">Toolbars now fit any window size: labels shrink to icons instead of buttons going missing. Text is clearer in the light theme, and more of the app is translated.</li>
+        <li data-i18n="whats_new.v37_item_speed">Long documents open faster, and searching them is close to instant after the first search.</li>
+        <li data-i18n="whats_new.v37_item_security">Security: macros in Word and Excel files never run when you open them here, and the libraries that read PDFs and pictures are up to date.</li>
       </ul>
-      <p style="margin:0;color:var(--text-dim)" data-i18n="whats_new.body_4">
+      <p class="whats-new-foot" data-i18n="whats_new.body_4">
         You can read this again at any time from About.
       </p>
     </div>
 
-    <div style="display:flex;justify-content:flex-end;margin-top:18px">
+    <div class="dlg-actions dlg-actions-gap">
       <button class="btn btn-accent" onclick="closeWhatsNew()" data-i18n="whats_new.got_it">Got it</button>
     </div>
   </div>
@@ -1969,7 +1961,18 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 
 <script src="/shared.js"></script>
 <script src="/layout.js"></script>
-<script src="/viewer-panel.js"></script>
+<!-- One program in several files: they share their top-level names and are
+     loaded in this order (VIEWER_SCRIPTS in entry.py). -->
+<script src="/viewer-tabs.js"></script>
+<script src="/viewer-pages.js"></script>
+<script src="/viewer-files.js"></script>
+<script src="/viewer-comments.js"></script>
+<script src="/viewer-annotations.js"></script>
+<script src="/viewer-print.js"></script>
+<script src="/viewer-select.js"></script>
+<script src="/viewer-forms.js"></script>
+<script src="/viewer-page-tools.js"></script>
+<script src="/viewer-boot.js"></script>
 <script src="/diagnostics.js"></script>
 
 </body>

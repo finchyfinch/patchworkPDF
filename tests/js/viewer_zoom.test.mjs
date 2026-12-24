@@ -7,7 +7,7 @@
  *   • a trackpad pinch lurched repeatedly — every gesture delta was rounded to
  *     the next preset zoom level, on a 250 ms throttle.
  *
- * These drive the real src/frontend/js/viewer-panel.js over a headless DOM whose
+ * These drive the real src/frontend/js/viewer-*.js over a headless DOM whose
  * page blocks are laid out at their canvas size, so zooming really does change
  * the geometry the scroll math has to compensate for.
  *

@@ -30,7 +30,7 @@ import pytest
 
 import entry
 from platform_io import platform_paths as _pp
-from routes import viewer as V
+from pdf import annot_read  # noqa: E402
 
 
 # ── fixtures ─────────────────────────────────────────────────────────────────
@@ -121,7 +121,7 @@ def _post(client, path, body):
     ('   https://example.com   ', 'https://example.com'),
 ])
 def test_followable_uris_become_links(uri, expected):
-    links = V._get_links(_page_with_link(uri))
+    links = annot_read._get_links(_page_with_link(uri))
     assert len(links) == 1
     assert links[0]['url'] == expected
 
@@ -139,55 +139,55 @@ def test_followable_uris_become_links(uri, expected):
 def test_uris_we_will_not_follow_get_no_hit_area(uri):
     """The allow-list decides.  A link with no hit-area is also the honest
     answer — the viewer genuinely cannot follow it."""
-    assert V._get_links(_page_with_link(uri)) == []
+    assert annot_read._get_links(_page_with_link(uri)) == []
 
 
 def test_an_over_long_uri_is_refused():
-    assert V._get_links(_page_with_link('https://e.com/' + 'a' * 4000)) == []
+    assert annot_read._get_links(_page_with_link('https://e.com/' + 'a' * 4000)) == []
 
 
 @pytest.mark.parametrize('action', ['goto', 'dest'])
 def test_internal_jumps_are_not_browser_links(action):
     """A /GoTo is a real link, just not one that belongs in a browser.  Giving
     it a hit-area that opens nothing would be worse than leaving it alone."""
-    assert V._get_links(_page_with_link('', action=action)) == []
+    assert annot_read._get_links(_page_with_link('', action=action)) == []
 
 
 def test_other_annotation_subtypes_are_ignored():
-    assert V._get_links(_page_with_link('https://e.com', subtype='/Square')) == []
+    assert annot_read._get_links(_page_with_link('https://e.com', subtype='/Square')) == []
 
 
 def test_a_page_with_no_annotations_is_cheap_and_empty():
-    assert V._get_links(_blank_page()) == []
+    assert annot_read._get_links(_blank_page()) == []
 
 
 def test_damaged_bytes_yield_no_links_rather_than_an_error():
-    assert V._get_links(b'not a pdf at all') == []
+    assert annot_read._get_links(b'not a pdf at all') == []
 
 
 # ── geometry ─────────────────────────────────────────────────────────────────
 
 def test_rect_is_reported_bottom_left_with_positive_extent():
-    (link,) = V._get_links(_page_with_link('https://e.com', rect=(72, 700, 300, 720)))
+    (link,) = annot_read._get_links(_page_with_link('https://e.com', rect=(72, 700, 300, 720)))
     assert (link['x'], link['y'], link['w'], link['h']) == (72, 700, 228, 20)
 
 
 def test_a_rect_given_corner_reversed_is_normalised():
     """/Rect corners are not required to be ordered, and producers do reverse
     them.  Taken literally that is a negative width — an unclickable link."""
-    (link,) = V._get_links(_page_with_link('https://e.com', rect=(300, 720, 72, 700)))
+    (link,) = annot_read._get_links(_page_with_link('https://e.com', rect=(300, 720, 72, 700)))
     assert (link['x'], link['y'], link['w'], link['h']) == (72, 700, 228, 20)
 
 
 def test_a_zero_area_rect_is_dropped():
-    assert V._get_links(_page_with_link('https://e.com', rect=(72, 700, 72, 700))) == []
+    assert annot_read._get_links(_page_with_link('https://e.com', rect=(72, 700, 72, 700))) == []
 
 
 def test_links_on_a_rotated_page_are_mapped_to_the_displayed_frame():
     """The viewer's pdfToDisplay applies a y-flip and a scale, no rotation — so
     a /Rotate 90 page whose link is not mapped here puts the hit-area on the
     wrong part of the page entirely."""
-    (link,) = V._get_links(_page_with_link('https://e.com', rect=(72, 700, 300, 720),
+    (link,) = annot_read._get_links(_page_with_link('https://e.com', rect=(72, 700, 300, 720),
                                            rotate=90))
     # 612×792 raw becomes 792×612 displayed; the strip along the top-left of the
     # unrotated page becomes a strip down the right-hand side.

@@ -43,10 +43,25 @@ copy — keep it updated when project-wide facts change.
   `check_for_updates.py`), `platform_io\` (paths per OS), `bootstrap\`, `i18n\`,
   `pdf\`.
 - `src\frontend\` — `viewer.html` (the single SPA shell since v2.00; there is
-  no `editor.html`), `css\`, `js\`. In `js\`: `viewer-panel.js` holds the
-  annotation tools AND the page-editing tools (the Editor panel was merged into
-  it in v3.1 — there is no `editor.js`), `layout.js` the page/word layout
-  model, `shared.js` common helpers.
+  no `editor.html`), `css\`, `js\`. In `js\`: `layout.js` the page/word layout
+  model, `shared.js` common helpers, and the viewer.
+- **The viewer is one program in ten files (`js\viewer-*.js`, v3.7).** They are
+  classic scripts sharing one top-level scope, loaded in the order of
+  `VIEWER_SCRIPTS` in entry.py: tabs, pages, files, comments, annotations,
+  print, select, forms, page-tools, boot. Function hoisting stops at the file,
+  so code that runs WHILE loading may only call earlier files; start-up work
+  belongs in `viewer-boot.js`. A new file goes in viewer.html and
+  `VIEWER_SCRIPTS` (setup.py and the test harness pick it up);
+  `tests/test_gui_v37.py` compares the lists.
+- **`pdf\` does the work, `routes\` only answers requests (v3.7 split).**
+  `pdf_core` sessions, locks, progress, thumbnails; `open_pdf` every way a file
+  is opened; `save_pdf` assembling and encrypting; `convert` Office/images;
+  `doc_info`; `page_geometry`; `page_render`; `page_text`; `page_search`;
+  `annot_read`, `annot_appearance`; `auto_bookmarks`; `undo_history`; and for
+  `apply_edits`: `edit_fonts`, `edit_items`, `content_edit`. Routes:
+  `documents` (open, save, compress), `viewer` plus `viewer_annotations`,
+  `viewer_bookmarks`, `viewer_page_tools`, `viewer_forms`. Tests must patch a
+  name in the module that USES it.
 - `routes\editor.py` has no Editor behind it any more: it is the extraction /
   OCR / `apply_edits` library the viewer's page tools call, plus the lazy
   heavy-deps guard (`_NEEDS_HEAVY`) and Layout's `/api/header_footer`. Its
@@ -167,7 +182,7 @@ copy — keep it updated when project-wide facts change.
   (`0x80000003`, faulting module `pdfium.dll`) on about half of all
   double-click launches. `_NATIVE_LOCK` cannot prevent that — the CLR start-up
   is not ours to lock. After start-up every pdfium/pikepdf call holds
-  `_NATIVE_LOCK` (an RLock), `pdf_core`'s thumbnail/preload paths included.
+  `_NATIVE_LOCK` (an RLock), `open_pdf`'s thumbnail/preload paths included.
   Guarded by `tests/test_launch_document_native_safety.py`.
 - **pypdfium2's `close()` can race the garbage collector** ("Set changed size
   during iteration"): it walks the document's set of child weakrefs, and a
@@ -200,10 +215,10 @@ copy — keep it updated when project-wide facts change.
   time: O(links x destinations). A 180-page manual (432 internal links, 8,797
   named destinations) took 41 s to open in 3.5 — 2.6 s with the cache. Any new
   loop that `add_page`s pages from a multi-page reader needs it (the four in
-  `pdf_core` have it). Guarded by `tests/test_named_dest_cache.py`.
+  `open_pdf` have it). Guarded by `tests/test_named_dest_cache.py`.
 - **Office conversion is single-instance.** Word/Excel COM hands every thread the
   SAME `Application` object, so two concurrent conversions kill each other and
-  report "no compatible office application". `pdf_core._OFFICE_LOCK` serialises
+  report "no compatible office application". `convert._OFFICE_LOCK` serialises
   them — don't route around it.
 
 ## Unsaved changes ("is this tab stale?")
@@ -261,7 +276,7 @@ One rule, and it is symmetric — both halves have been broken in the field:
   QUEUES its POST, so "draw a shape, then Ctrl+Z" sent the undo FIRST and
   reversed the previous annotation while the new one landed on top — the
   "removed annotation lines out of order" report. Every mutation goes through
-  `_queueAnnotOp` (viewer-panel.js): draws, pastes, sticky notes, signatures,
+  `_queueAnnotOp` (viewer-*.js): draws, pastes, sticky notes, signatures,
   popup edits, lift deletes — and undo/redo themselves. Never call one of these
   endpoints with a bare `_vFetch`, and never nest `_queueAnnotOp` inside a queued
   op (`_doPasteBatch` deliberately uses `_vFetch` because it already runs inside
@@ -414,7 +429,7 @@ object. See `docs/EDITOR_VIEWER_MERGE_PLAN.md` for the whole programme.
   Undo until you save — plus Image), Fill & Sign (Field, Sign). The comments
   list sits under the Comment tools, and shows on that tab only.
   - **A tool's tab is recorded twice** — where its button sits
-    (`#rp-group-<tab>` in viewer.html) and `_TOOL_TAB` in viewer-panel.js —
+    (`#rp-group-<tab>` in viewer.html) and `_TOOL_TAB` in viewer-*.js —
     and `tests/test_panel_tabs.py` checks they agree. A new tool needs both.
   - `_armTool` brings the tool's tab forward; `_updateAnnotDeleteBtn` brings
     forward the tab of a lifted draft (an image lifted while Comment shows);
@@ -511,7 +526,7 @@ object. See `docs/EDITOR_VIEWER_MERGE_PLAN.md` for the whole programme.
   selects it only if the press did not become a drag, so already-marked text
   can still be selected and copied.
 - `_tmSel`/`_tmPending`/`_tmLastColor` are declared with the annotation state
-  near the top of viewer-panel.js: `_resetViewerState`, `applyZoom` and
+  near the top of viewer-*.js: `_resetViewerState`, `applyZoom` and
   `clearAllSelectionOverlays` read them, and a `let` further down is a TDZ
   error if any of those runs during load. The pop-up is position:fixed and is
   put away on scroll, zoom, tab change and arming a tool.
@@ -525,8 +540,8 @@ object. See `docs/EDITOR_VIEWER_MERGE_PLAN.md` for the whole programme.
   sits inside the bigger `/Rect` (which covers box + leader + arrowhead).
   `_callout_geometry_raw` reads box (Rect inset by RD) and tip (first CL point),
   so another producer's callout lifts too.
-- **The leader rule lives in TWO places and they must agree**: viewer.py
-  `_callout_leader` and viewer-panel.js `_calloutLeader` (end = middle of the
+- **The leader rule lives in TWO places and they must agree**: annot_appearance.py
+  `_callout_leader` and viewer-*.js `_calloutLeader` (end = middle of the
   box side facing the tip; knee 12pt out). `tests/js/viewer_callout.test.mjs`
   pins the JS against the same cases `tests/test_callout.py` pins the server.
 - **The appearance is authored upright in the DISPLAY frame** relative to the
@@ -800,7 +815,7 @@ object. See `docs/EDITOR_VIEWER_MERGE_PLAN.md` for the whole programme.
 - Guarded by `tests/test_crop_coords.py`.
 
 - **A replacement is set in the DOCUMENT'S OWN font when it can be**
-  (`_NativeFont` in `routes/editor.py`, v3.4): the run's pdfium font name is
+  (`_NativeFont` in `pdf/edit_fonts.py`, v3.4): the run's pdfium font name is
   matched to a simple font in the page's (or a form XObject's) resources, and
   if its ToUnicode / WinAnsi map has every character with a real width, the
   new words go out as a `TJ` in that font (a space it lacks becomes a TJ gap).
@@ -980,9 +995,9 @@ object. See `docs/EDITOR_VIEWER_MERGE_PLAN.md` for the whole programme.
   edge clipped (`Mixed_orientation.pdf`). Any new page-dict site must record
   them; `/api/rotate` swaps them on a quarter turn.
 - **Base page renders go through a bounded queue** (`_renderQueue` /
-  `RENDER_CONCURRENCY` in `viewer-panel.js`), and a queued render is re-checked
+  `RENDER_CONCURRENCY` in `viewer-*.js`), and a queued render is re-checked
   against the current viewport before it is sent. All pdfium work is serialised
-  on one process-wide lock (`routes/viewer.py`), so firing a render per page
+  on one process-wide lock (`pdf_core._NATIVE_LOCK`), so firing a render per page
   crossed put the page the user stopped on behind everything they had scrolled
   past. Keep the staleness band at least as wide as `PRERENDER_MARGIN` pages, or
   pre-rendering ahead of the scroll is undone as fast as it is requested.
@@ -1004,7 +1019,7 @@ object. See `docs/EDITOR_VIEWER_MERGE_PLAN.md` for the whole programme.
   stays pinned to SourceForge; don't relax it into a general-purpose opener.
 - **Ten call sites load a document into the viewer, and every one of them must
   call `loadAllLinks()`** alongside `loadAllAnnotations()`/`loadFormFields()`:
-  seven in `viewer-panel.js` (tab switch, tab open, boot, page-rail reload,
+  seven in `viewer-*.js` (tab switch, tab open, boot, page-rail reload,
   two password paths, recovery) and three in `shared.js` (layout adoption and
   the two panel-return paths). Wiring only the tab path and missing boot is
   exactly how this shipped broken the first time — the file opened from the
@@ -1042,10 +1057,139 @@ object. See `docs/EDITOR_VIEWER_MERGE_PLAN.md` for the whole programme.
   are not translated.
 - Guarded by `tests/test_diagnostics.py`.
 
+## What Save and Print must not lose (v3.7)
+
+- **One assembler: `save_pdf._assemble_pdf`** (unencrypted). Save and the size
+  estimates go through `_build_merged_pdf`, which adds the password; Print
+  (`/api/viewer/pdf`) uses `_assemble_pdf(optimise=False)`. Never build output
+  from raw page bytes: filled form values live on the session, and Print lost
+  them that way.
+- **Internal links travel as `/PWDest [page_id fit...]` on the annotation**
+  (`pdf/link_dests.py`). A split page has no catalog for named destinations and
+  no other pages to point at, so `mark_links` runs before every split (all
+  ingestion paths, and `_get_decrypted_pdf_bytes`) and `restore_links` when
+  pages are assembled. A new split or assemble site needs the matching call.
+  The marker must never reach a saved file. Tagging (`/StructTreeRoot`) is
+  still lost on save.
+- **`_open_encrypted_reader` asks the file whether it opens without a
+  password.** pypdf says OWNER when user and owner passwords are equal, which is
+  every file this app protects; reading that as "no open password" saved them
+  unprotected. `_encrypt_pdf_bytes` RAISES on failure: never fall back to
+  plaintext or a weaker cipher.
+- **Save writes through `_write_file_atomic`** (temporary file in the same
+  folder, then replace; in place with restore only when replacing is refused),
+  under the session lock until the recovery snapshot is cleared.
+- **An undo entry can hold several pages** (`_undo_entry_pages`, fourth element):
+  header/footer is one step for the whole document, so trimming cannot leave it
+  half-undone. The undo reply lists the other pages in `also`.
+- **Header/footer is placed in the DISPLAYED frame** (`_displayed_frame`: CropBox
+  and /Rotate) with a WinAnsi font under its own resource name, and wraps the
+  existing content streams by reference without decoding them.
+- Client: `_flushFF()` resolves when every typed form value has reached the
+  server; Save and Print await it.
+- Guarded by `tests/test_save_integrity.py` and
+  `tests/js/viewer_save_integrity.test.mjs`.
+
+## Security and dependency rules (v3.7)
+
+- **Dependencies are pinned twice**: `requirements.txt` (direct) and
+  `constraints.txt` (what they pull in). `tools/check_deps.py` compares the
+  environment and every build runs it; `build_installer.bat` builds from its own
+  `.venv-build`, never the PC's Python. The Flatpak manifest and the Linux doc
+  repeat the pins — `tests/test_dependency_pins.py` fails if they drift. Updating
+  steps are at the top of `requirements.txt`. **Run the whole suite after a bump**:
+  pypdf 7 renamed `compress_identical_objects`' options, the call failed inside a
+  best-effort `try`, and saves silently grew several times larger.
+- **Python is pinned in `.python-version`** (3.14): GitHub's Windows and macOS
+  builds read it, `build_installer.bat` makes `.venv-build` with it, and
+  `check_deps.py` stops a build on any other. The Flatpak uses its GNOME
+  runtime's Python.
+- **Every request's Host must be 127.0.0.1 or localhost** (`_check_host`), `/`
+  included: it carries the token, and DNS rebinding would let a web page read it.
+- **URLs and ids from the page are matched whole** (`_DOWNLOAD_URL`,
+  `recovery._REC_ID`), never with `in` or `startswith`: recovery ids name a
+  folder that gets deleted.
+- **Office runs macros by default when automated.** `_office_to_pdf_via_com` sets
+  `AutomationSecurity` before Open, and uses `DispatchEx`: `Dispatch` could return
+  the copy the user is working in, and `Quit()` closed it.
+- **Recovery: `_io_lock` before `_lock`, and a snapshot carries a generation** so
+  the writer cannot put back what a Save just cleared.
+- **`_write_pending` picks a session up and writes it as one step** under
+  `_io_lock`. Two steps let the exit flush return before the last edit was
+  written, or an older snapshot land on a newer one.
+- **Uploaded copies are deleted as soon as they are loaded**; the folder goes on
+  exit, and a crashed run's (`patchworkpdf-upload-<pid>-`) at the next launch.
+- **`/api/retry_encrypted` uses `_ingest_document`** and gets a new session, never
+  the open one. `_get_decrypted_pdf_bytes` must carry bookmarks and properties.
+- **Typed form values belong to `_ffSid`**, the session they were typed in, not
+  to whichever tab is showing when they are sent.
+- Guarded by `tests/test_hardening_v37.py`.
+
+## Toolbars, Save As, text and accessibility (v3.7)
+
+- **A toolbar drops labels, never buttons.** `fitToolbars` (shared.js) raises
+  `data-fit` 0-4 until the row fits; `data-shed="1|2|3"` on a button says at which
+  step it becomes an icon. It MEASURES, so: labels must not wrap
+  (`white-space:nowrap` on the row's children), `.btn` must not animate its size,
+  and a new labelled toolbar button needs a `data-shed`, an icon and a title.
+  Check 700-1920px in all five languages.
+- **Save writes to `session['save_path']`** (`/api/save_target`, set by a
+  full-document save only), else it asks. The file a document was OPENED from is
+  never an answer. Save As and a Layout subset always ask.
+- **Fonts are the system's** (`--font-ui`, `--font-mono`). The CSP blocks web
+  fonts; a brand face must be bundled in `assets/fonts` and added to those two
+  variables.
+- **Shortcuts and palette entries are translated by a key made from their
+  English text** (`_tr('cmd.', ...)`): a new entry needs a `cmd.<slug>` in every
+  locale. Palette tools reuse the panel's labels (`_PANEL_TOOLS`).
+- **Labels written by code are written again on `pw-lang-changed`**, or the
+  `data-i18n` sweep leaves the default text.
+- `_nameControls`, `_nameDialogs` and `_setupCtxMenus` (shared.js) give fields,
+  dialogs and right-click menus their accessible names and keys: add a new
+  dialog's id to `_DIALOGS`, a new menu's to `_CTX_MENUS`.
+- `i18n.js` runs before the token script, so nothing in it may POST until
+  DOMContentLoaded (the first run's language was refused with a 403).
+- **Looks live in `viewer.css`, state in the markup.** The only inline style in
+  `viewer.html` is the `display` that scripts flip. A new dialog is
+  `.dlg-overlay` > `.dlg` with `.dlg-head` / `.dlg-title` / `.dlg-text` /
+  `.dlg-stack` / `.dlg-actions`, fields are `.field-label` + `.field-input`,
+  choices `.opt-*`; what one dialog does differently is an `#id .dlg` rule in
+  the same section.
+- **The server never sends a sentence as progress**: the label given to
+  `set_progress` (and in `OCR_STAGE_*`) is a `progress.*` locale key, worded by
+  `startProgressPoll` with `{n}` and `{total}`.
+- **Every API error leaves with an `error_key`** (`services/error_text.py`, an
+  after_request hook): fixed texts through `_BY_TEXT`, exceptions through
+  `describe()` (disk full / no access / gone / `UserError(key, text)`), anything
+  else as `err.unexpected` with the English detail. The page words it with
+  `errText` / `apiErr` / `resErr` (shared.js): never show `data.error` itself. A
+  new fixed text users can meet needs a `_BY_TEXT` line or its own `error_key`.
+  `errors` in the open/upload replies is a list of `{file, error, error_key}`.
+- Guarded by `tests/test_gui_v37.py`, `tests/test_error_text.py`,
+  `tests/js/error_text.test.mjs` and `tests/js/save_and_save_as.test.mjs`.
+
+## Speed on long documents, and encryption (v3.7)
+
+- **Search reads each page once.** `page_search.SearchIndex` lives at
+  `session['_search_cache']` and keys on the page's bytes, so an edit needs no
+  invalidating, but page bytes must be REPLACED, never changed in place.
+  Clicking into the search box calls `/api/viewer/prepare_search`. A newer
+  search makes the older one return `superseded`, and `runSearch` drops late or
+  other-tab replies. Do not re-open a page for facts the open one can give
+  (`_rotation_and_raw_dims_of`): opening pages is most of the cost.
+- **Thumbnails are drawn on a worker (`open_pdf._Thumbnails`) while pages are
+  split, except on the main thread**, where the launch document must stay (no
+  pdfium off the main thread until the window is up). The lock is held per
+  page; the PNG is encoded outside it.
+- **Protected files are written as AES-256 R6** (`algorithm='AES-256'`); R5
+  files still open and are upgraded on the next save.
+- Guarded by `tests/test_search_index.py`, `tests/js/viewer_search.test.mjs` and
+  `tests/test_launch_document_native_safety.py`.
+
 ## Compress and the Save size (v3.6 rework)
 
 - **Engine: `pdf/compress.py`** (the old `_reencode_image_xobject` /
-  `_compress_page_data` are gone). Routes in `pdf_core`:
+  `_compress_page_data` are gone). Routes in `routes/documents.py`:
   `/api/compress/estimate` (dry run of every preset → the SAVED file size),
   `/api/compress/preview` (before/after PNGs of one page, on a copy) and
   `/api/compress` (ONE request for all ticked pages; progress via

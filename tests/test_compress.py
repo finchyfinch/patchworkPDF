@@ -30,7 +30,9 @@ import pytest
 from PIL import Image, ImageChops, ImageDraw
 
 import entry
-from pdf import compress, pdf_core
+from pdf import compress
+from pdf import open_pdf  # noqa: E402
+from pdf import save_pdf  # noqa: E402
 
 H = {'X-App-Token': entry.APP_TOKEN}
 
@@ -82,7 +84,7 @@ def _session_from(pdf_bytes):
     os.close(fd)
     try:
         sess = {'pages': [], 'first_file_path': None}
-        pdf_core._ingest_document(sess, path, 'test.pdf')
+        open_pdf._ingest_document(sess, path, 'test.pdf')
         return sess
     finally:
         os.unlink(path)
@@ -235,12 +237,12 @@ def _shared_doc():
 def test_estimate_matches_the_saved_file_and_no_original_survives():
     sess = _session_from(_shared_doc())
     assert len(sess['pages']) == 3
-    current = len(pdf_core._build_merged_pdf(sess, sess['pages']))
+    current = len(save_pdf._build_merged_pdf(sess, sess['pages']))
     est = compress.estimate(sess['pages'], [compress.settings_for('email')])
     expected = current - est['results'][0]['saved']
     pages = copy.deepcopy(sess['pages'])
     compress.run(pages, compress.settings_for('email'))
-    saved = pdf_core._build_merged_pdf(dict(sess, pages=pages), pages)
+    saved = save_pdf._build_merged_pdf(dict(sess, pages=pages), pages)
     assert abs(len(saved) - expected) <= 0.05 * current, (len(saved), expected, current)
     assert len(saved) < 0.4 * current
     big = [i for i in _images(saved) if i[0] >= 1800]
@@ -269,7 +271,7 @@ def test_save_stores_a_masked_image_shared_by_pages_once():
     pdf.save(buf)
     original = buf.getvalue()
     sess = _session_from(original)
-    saved = pdf_core._build_merged_pdf(sess, sess['pages'])
+    saved = save_pdf._build_merged_pdf(sess, sess['pages'])
     assert len(saved) < 1.1 * len(original), (len(saved), len(original))
 
 

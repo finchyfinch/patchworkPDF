@@ -8,7 +8,7 @@ Covers:
 """
 import _bootstrap  # noqa: F401  (path setup)
 
-from routes.viewer import _annot_trim_undo, _ANNOT_HISTORY_CAP, _ANNOT_HISTORY_BYTES
+from pdf.undo_history import _annot_trim_undo, _ANNOT_HISTORY_CAP, _ANNOT_HISTORY_BYTES
 from pdf.form_utils import _sanitize_state_name, _button_on_state, _button_is_on
 
 

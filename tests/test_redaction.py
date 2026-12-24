@@ -14,7 +14,7 @@ import _bootstrap  # noqa: F401  (path setup)
 import pikepdf
 from PIL import Image
 
-from routes.editor import _burn_redactions_into_images
+from pdf.content_edit import _burn_redactions_into_images
 
 
 def _one_image_page():

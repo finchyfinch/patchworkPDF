@@ -9,10 +9,9 @@ import io
 import _bootstrap  # noqa: F401  (path setup)
 
 import pypdf
-from pdf.pdf_core import (
-    _encrypt_pdf_bytes, _open_encrypted_reader, _get_decrypted_pdf_bytes,
-    _create_blank_page_bytes,
-)
+from pdf.save_pdf import _encrypt_pdf_bytes
+from pdf.open_pdf import _open_encrypted_reader, _get_decrypted_pdf_bytes
+from pdf.pdf_core import _create_blank_page_bytes
 
 
 def _plain_pdf():

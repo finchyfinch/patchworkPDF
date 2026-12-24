@@ -16,8 +16,9 @@ import pypdf
 from pypdf.generic import (ArrayObject, DictionaryObject, FloatObject,
                            NameObject, NumberObject, TextStringObject)
 
-from pdf import pdf_core
-from pdf.pdf_core import _cache_named_destinations, _preload_file, sessions
+from pdf import open_pdf  # noqa: E402
+from pdf.open_pdf import _cache_named_destinations, _preload_file
+from pdf.pdf_core import sessions
 
 N_PAGES = 6
 N_DESTS = 60
@@ -112,13 +113,13 @@ def test_preload_uses_the_cache(tmp_path, monkeypatch):
     path = tmp_path / 'linked.pdf'
     path.write_bytes(_linked_pdf())
     seen = []
-    real = pdf_core._cache_named_destinations
+    real = open_pdf._cache_named_destinations
 
     def spy(reader):
         seen.append(reader)
         return real(reader)
 
-    monkeypatch.setattr(pdf_core, '_cache_named_destinations', spy)
+    monkeypatch.setattr(open_pdf, '_cache_named_destinations', spy)
     sid = str(uuid.uuid4())
     sessions[sid] = {'pages': [], 'first_file_path': str(path), 'comments': {}}
     try:

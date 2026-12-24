@@ -318,7 +318,7 @@ async function nativePickSavePath(sessionId, defaultName) {
 // Called by the native drop handler (entry.py) with the dropped files' REAL OS
 // paths, so they load by path and the save dialog can default to their folder.
 // One callback per panel: the layout appends to the page grid, the viewer opens
-// each drop as a new tab (see onViewerFilesDropped in viewer-panel.js).
+// each drop as a new tab (see onViewerFilesDropped in viewer-*.js).
 window.onLayoutFilesDropped = function (paths) {
   if (paths && paths.length && typeof openFilesByPath === 'function') {
     // Real paths arrived — but only open them if the byte-upload fallback has
@@ -359,17 +359,39 @@ async function saveSessionToPath(sessionId, savePath, pageIds) {
   }
   // The server could not write the path and streamed the PDF back instead; it
   // reports the underlying reason in a header.
-  throw new Error(res.headers.get('X-Save-Error') || 'could not write the file');
+  throw apiErr({ error_key: res.headers.get('X-Save-Error-Key') || 'err.no_access',
+                 error_args: { detail: res.headers.get('X-Save-Error') || '' } });
 }
 
-// Turn an API error payload into a localized Error. The backend sends a
-// language-neutral `error_key` for user-facing errors (translated here via t());
-// technical guards send only English `error`, which is used as-is.
-function apiErr(data) {
-  var msg = (data && data.error_key && window.t) ? window.t(data.error_key)
-          : (data && data.error) || 'Error';
-  return new Error(msg);
+// Where Save should write without asking: the file this document was last saved
+// to in this session, or null when it has not been saved yet (then Save asks,
+// like Save As).  The server holds it, so a tab moved to another window keeps
+// it.  The file the document was OPENED from is deliberately not an answer —
+// replacing the original is something the user has to choose in the dialog.
+async function knownSavePath(sessionId) {
+  if (!isNativeApp() || !sessionId) return null;
+  try {
+    const res = await apiFetch('/api/save_target', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ session_id: sessionId })
+    });
+    const data = await res.json();
+    return (data && data.path) || null;
+  } catch (_) { return null; }
 }
+
+// Why a request failed, in the user's language.  Every API error carries an
+// `error_key` (services/error_text.py); `file` is there when it is about one of
+// several files.
+function errText(data) {
+  data = data || {};
+  const key = data.error_key || 'err.unexpected_plain';
+  const msg = window.t(key, data.error_args || {});
+  return (data.file ? data.file + ': ' : '') + (msg === key ? (data.error || key) : msg);
+}
+function apiErr(data) { return new Error(errText(data)); }
+// The same for a reply that should have been a file and is an error instead.
+async function resErr(res) { return apiErr(await res.json().catch(() => null)); }
 
 // ── URL params ────────────────────────────────────────────────────────────
 const _params    = new URLSearchParams(location.search);
@@ -421,11 +443,14 @@ function toggleTheme() {
 // ── Shared confirm overlay ────────────────────────────────────────────────
 var _confirmResolve = null;
 function dismissConfirm(result) {
+  if (_confirmPrevFocus && _confirmPrevFocus.focus) _confirmPrevFocus.focus();
+  _confirmPrevFocus = null;
   var el = document.getElementById('custom-confirm-overlay');
   el.style.display      = 'none';
   el.style.pointerEvents = 'none';
   if (_confirmResolve) { _confirmResolve(result); _confirmResolve = null; }
 }
+let _confirmPrevFocus = null;
 function showConfirm(msg, title, okLabel, okClass) {
   return new Promise(function(resolve) {
     _confirmResolve = resolve;
@@ -436,6 +461,11 @@ function showConfirm(msg, title, okLabel, okClass) {
     ok.className   = 'btn ' + (okClass || 'btn-danger');
     document.getElementById('custom-confirm-overlay').style.display      = 'flex';
     document.getElementById('custom-confirm-overlay').style.pointerEvents = 'all';
+    // Keyboard users land in the dialog; on a destructive question, on Cancel.
+    _confirmPrevFocus = document.activeElement;
+    const target = (okClass || 'btn-danger') === 'btn-danger'
+      ? document.getElementById('custom-confirm-cancel') : ok;
+    if (target && target.focus) target.focus();
   });
 }
 document.addEventListener('keydown', function(e) {
@@ -467,7 +497,8 @@ function showToast(msg, type) {
   t.className = 'show' + (type ? ' ' + type : '');
   if (tm) tm.textContent = msg;
   clearTimeout(_toastTimer);
-  _toastTimer = setTimeout(() => { t.className = ''; }, 3000);
+  _toastTimer = setTimeout(() => { t.className = ''; },
+    Math.min(12000, Math.max(3000, String(msg).length * 60)));   // long enough to read
 }
 
 // ── Shared loading overlay ────────────────────────────────────────────────
@@ -487,15 +518,13 @@ function hideLoading() {
 // Renders a definitional message + progress bar for the loading overlay, e.g.
 //   showLoading(loadingProgressHtml(3, 100, 'Loading page 3 of 100…'))
 function loadingProgressHtml(current, total, label) {
-  const txt = label || `${current} of ${total}`;
+  const txt = label || window.t('progress.n_of', {n: current, total});
   // Indeterminate phase (no total): show just the message — the overlay's
   // spinner already conveys activity.
   if (!total || total <= 0) return txt;
   const pct = Math.max(0, Math.min(100, Math.round(current / total * 100)));
   return `${txt}` +
-    `<div style="margin:12px auto 0;width:220px;height:6px;background:var(--surface2);` +
-    `border:1px solid var(--border);border-radius:3px;overflow:hidden">` +
-    `<div style="width:${pct}%;height:100%;background:var(--accent);transition:width .15s"></div></div>`;
+    `<div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>`;
 }
 
 // Unique id for a long server operation so the client can poll its progress.
@@ -515,7 +544,9 @@ function startProgressPoll(jobId) {
       const r = await apiFetch('/api/progress?id=' + encodeURIComponent(jobId));
       const p = await r.json();
       if (!stopped && p && (p.total || p.label)) {
-        showLoading(loadingProgressHtml(p.current, p.total, p.label));
+        // The server names the step (a 'progress.*' locale key); the words are ours.
+        showLoading(loadingProgressHtml(p.current, p.total,
+          p.label && window.t(p.label, {n: p.current, total: p.total})));
       }
     } catch (e) { /* ignore transient poll errors */ }
     if (!stopped) setTimeout(tick, 200);
@@ -659,7 +690,7 @@ async function switchToLayout() {
 
 // ── Keyboard-shortcuts overlay (press ?) ─────────────────────────────────────
 // A static, categorized cheat sheet. The data here mirrors the real key handlers
-// in viewer-panel.js / editor.js / layout.js — keep it in sync when shortcuts
+// in viewer-*.js / editor.js / layout.js — keep it in sync when shortcuts
 // change. fmtKeys() renders cross-platform keycaps and will also feed the
 // command palette (Phase 2).
 const IS_MAC = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || '');
@@ -673,15 +704,30 @@ const _KEY_GLYPH = {
   Delete: 'Del', Backspace: '⌫',
   Plus: '+', Minus: '−', Scroll: 'Scroll',
 };
-function _glyph(tok) { return _KEY_GLYPH[tok] || tok; }
+const _KEY_WORDS = ['Drag', 'Right-click', 'Checkbox', 'Scroll'];
+function _glyph(tok) {
+  if (_KEY_WORDS.includes(tok)) return _tr('key.', tok);
+  return _KEY_GLYPH[tok] || tok;
+}
 
 // One chord like "Mod+Shift+Z" → "<kbd>⌘</kbd><kbd>⇧</kbd><kbd>Z</kbd>"
 function fmtChord(chord) {
-  return chord.split('+').map(t => `<kbd>${_glyph(t)}</kbd>`).join('');
+  return chord.split('+').map(tok => `<kbd>${_glyph(tok)}</kbd>`).join('');
 }
 // Alternatives → chords joined by a muted "or"
 function fmtKeys(keys) {
-  return keys.map(fmtChord).join('<span class="kbd-or">or</span>');
+  return keys.map(fmtChord).join(`<span class="kbd-or">${_tr('key.', 'or')}</span>`);
+}
+// The shortcuts overlay and the command palette keep their English text in the
+// tables below; the locale key is derived from it ("Zoom in / out" ->
+// cmd.zoom_in_out).  tests/test_gui_v37.py fails if an entry has no key.
+function _trKey(prefix, en) {
+  return prefix + en.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+}
+function _tr(prefix, en) {
+  const key = _trKey(prefix, en);
+  const s = window.t ? window.t(key) : key;
+  return s === key ? en : s.replace(/\u00AD/g, '');
 }
 
 const SHORTCUTS = [
@@ -689,6 +735,7 @@ const SHORTCUTS = [
     { desc: 'New document',  keys: ['Mod+N'], scope: 'Viewer' },
     { desc: 'Open…',    keys: ['Mod+O'] },
     { desc: 'Save',          keys: ['Mod+S'] },
+    { desc: 'Save As…',      keys: ['Mod+Shift+S'] },
     { desc: 'Close tab',     keys: ['Mod+W'] },
     { desc: 'Print',         keys: ['Mod+P'] },
   ]},
@@ -735,10 +782,10 @@ function _renderShortcuts() {
   if (!grid) return;
   grid.innerHTML = SHORTCUTS.map(sec => `
     <section class="sc-sec">
-      <h4 class="sc-sec-title">${sec.group}</h4>
+      <h4 class="sc-sec-title">${_tr('cmd.', sec.group)}</h4>
       ${sec.items.map(it => `
         <div class="sc-row">
-          <span class="sc-desc">${it.desc}${it.scope ? `<span class="sc-scope">${it.scope}</span>` : ''}</span>
+          <span class="sc-desc">${_tr('cmd.', it.desc)}${it.scope ? `<span class="sc-scope">${_tr('cmd.', it.scope)}</span>` : ''}</span>
           <span class="sc-keys">${fmtKeys(it.keys)}</span>
         </div>`).join('')}
     </section>`).join('');
@@ -787,7 +834,7 @@ document.addEventListener('keydown', function(e) {
 // reflects live state so unavailable actions render greyed. Shares fmtKeys() and
 // the modal pattern with the shortcuts overlay above.
 
-// Safe reads of viewer-panel globals (declared in another script with `let`).
+// Safe reads of viewer globals (declared in another script with `let`).
 function _hasDoc()   {
   try {
     if (typeof allPages !== 'undefined' && allPages.length > 0) return true;
@@ -818,29 +865,38 @@ function _cmdOpen() {
   if (_curPanel() === 'panel-layout') _call('addFiles');
   else _call('viewerOpenViaDialog');
 }
-function _cmdSave() {
-  const p = _curPanel();
-  if      (p === 'panel-layout') _call('saveDocument');
-  else                           _call('viewerSaveToFile');
+function _cmdSave(saveAs) {
+  if (_curPanel() === 'panel-layout') _call('saveDocument', saveAs === true);
+  else                                _call('viewerSaveToFile', saveAs === true);
 }
 
-// Annotation tools expand into one command each.
-const _ANNOT_TOOLS = [
-  ['text', 'Text'], ['highlight', 'Highlight'], ['rect', 'Rectangle'], ['ellipse', 'Ellipse'],
-  ['line', 'Line'], ['arrow', 'Arrow'], ['darrow', 'Double-ended arrow'],
-  ['cloud', 'Revision cloud'], ['sticky', 'Sticky note'],
-  ['image', 'Image'], ['signature', 'Signature'],
+// Every tool in the right panel, with the locale key of its button there, so
+// the palette and the panel never use different names for one tool.
+const _PANEL_TOOLS = [
+  ['sticky', 'Sticky', 'at_tool_sticky.sticky'],   ['text', 'Text', 'at_tool_text.text'],
+  ['callout', 'Callout', 'at_tool_callout.callout'], ['stamp', 'Stamp', 'at_tool_stamp.stamp'],
+  ['highlight', 'Highlight', 'at_tool_highlight.highlight'],
+  ['rect', 'Rectangle', 'at_tool_rect.rectangle'], ['ellipse', 'Ellipse', 'at_tool_ellipse.ellipse'],
+  ['line', 'Line', 'at_tool_line.line'],           ['polygon', 'Polygon', 'at_tool_polygon.polygon'],
+  ['pen', 'Pen', 'at_tool_pen.pen'],
+  ['edittext', 'Edit text', 'at_tool_edittext.edit_text'],
+  ['pagetext', 'Add text', 'at_tool_pagetext.add_text'],
+  ['image', 'Image', 'at_tool_image.image'],       ['redact', 'Redact', 'tool_redact.redact'],
+  ['watermark', 'Watermark', 'tool_watermark.watermark'], ['crop', 'Crop', 'tool_crop.crop'],
+  ['formfield', 'Field', 'tool_formfield.field'],  ['signature', 'Sign', 'at_tool_signature.sign'],
 ];
 
 const COMMANDS = [
   // ── File ──
   { title: 'New document',       section: 'File', keys: ['Mod+N'], keywords: ['blank', 'create'], run: () => _call('newDocument') },
   { title: 'Open…',         section: 'File', keys: ['Mod+O'], keywords: ['file', 'load', 'add'], run: _cmdOpen },
-  { title: 'Save / Apply',       section: 'File', keys: ['Mod+S'], keywords: ['export', 'write', 'download'], enabled: _hasDoc, run: _cmdSave },
+  { title: 'Save',               section: 'File', keys: ['Mod+S'], keywords: ['write', 'store'], enabled: _hasDoc, run: () => _cmdSave() },
+  { title: 'Save As…',           section: 'File', keys: ['Mod+Shift+S'], keywords: ['copy', 'export', 'rename', 'download'], enabled: _hasDoc, run: () => _cmdSave(true) },
   { title: 'Close tab',          section: 'File', keys: ['Mod+W'], keywords: ['shut'], enabled: _multiTab, run: () => _call('_closeTab', (typeof _activeTabIdx !== 'undefined' ? _activeTabIdx : 0)) },
   { title: 'Print',              section: 'File', keys: ['Mod+P'], keywords: ['paper'], enabled: _hasDoc, run: () => _call('printDocument') },
   { title: 'Document properties',section: 'File', keywords: ['metadata', 'title', 'author', 'info'], when: _wViewer, enabled: _hasDoc, run: () => _call('showDocProperties') },
   { title: 'Password protect…',  section: 'File', keywords: ['encrypt', 'lock', 'security'], when: _wViewer, enabled: _hasDoc, run: () => _call('showPasswordProtectModal') },
+  { title: 'Watermark every page…', section: 'File', keywords: ['stamp', 'draft', 'all pages'], enabled: _hasDoc, run: () => _call('wmViewerApplyAll') },
 
   // ── Go to ──
   { title: 'Go to Layout',       section: 'Go to', keywords: ['pages', 'manage', 'reorder', 'merge'], when: (p) => !_wLayout(p), enabled: _hasDoc, run: () => _call('goLayout') },
@@ -855,17 +911,18 @@ const COMMANDS = [
   { title: 'Reset zoom',         section: 'View', keywords: ['100%'], when: _wViewer, enabled: _hasDoc, run: () => _call('zoomReset') },
   { title: 'Fit width',          section: 'View', keywords: ['fit', 'page width'], when: _wViewer, enabled: _hasDoc, run: () => _call('zoomFitWidth') },
   { title: 'Fullscreen',         section: 'View', keywords: ['presentation', 'full screen'], when: _wViewer, enabled: _hasDoc, run: () => _call('enterFullscreen') },
-  { title: 'Toggle comments panel', section: 'View', keywords: ['notes', 'annotations', 'sidebar'], when: _wViewer, run: () => _call('toggleRightPanel') },
-  { title: 'Toggle bookmarks / pages', section: 'View', keywords: ['outline', 'thumbnails'], when: _wViewer, run: () => _call('toggleLeftMode') },
+  { title: 'Show or hide the tools panel', section: 'View', keywords: ['comments', 'notes', 'annotations', 'sidebar', 'toggle'], when: _wViewer, run: () => _call('toggleRightPanel') },
+  { title: 'Switch between bookmarks and pages', section: 'View', keywords: ['outline', 'thumbnails', 'toggle'], when: _wViewer, run: () => _call('toggleLeftMode') },
 
-  // ── Annotate (viewer) ──
-  ..._ANNOT_TOOLS.map(([tool, label]) => ({
-    title: 'Annotate: ' + label, section: 'Annotate',
-    keywords: ['markup', 'draw', 'annotation', label],
+  // ── Tools (viewer) ──
+  ..._PANEL_TOOLS.map(([tool, label, i18n]) => ({
+    title: label, i18n, section: 'Tools',
+    keywords: ['markup', 'draw', 'annotate', 'annotation'],
     when: _wViewer, enabled: _hasDoc, run: () => _call('selectAnnotTool', tool),
   })),
-  { title: 'Add bookmark (current page)', section: 'Annotate', keywords: ['outline'], when: _wViewer, enabled: _hasDoc, run: () => _call('addBookmarkCurrentPage') },
-  { title: 'Auto-detect bookmarks',       section: 'Annotate', keywords: ['outline', 'contents'], when: _wViewer, enabled: _hasDoc, run: () => _call('autoBookmarks') },
+  // ── Bookmarks (viewer) ──
+  { title: 'Add bookmark (current page)', section: 'Bookmarks', keywords: ['outline'], when: _wViewer, enabled: _hasDoc, run: () => _call('addBookmarkCurrentPage') },
+  { title: 'Auto-detect bookmarks',       section: 'Bookmarks', keywords: ['outline', 'contents'], when: _wViewer, enabled: _hasDoc, run: () => _call('autoBookmarks') },
 
   // ── Pages (layout) ──
   { title: 'Add files',          section: 'Pages', keywords: ['open', 'import', 'merge'], when: _wLayout, run: () => _call('addFiles') },
@@ -905,13 +962,18 @@ function _fuzzyScore(query, text) {
   if (qi < query.length) return -1;
   return score - text.length * 0.04;                                // prefer shorter matches
 }
+function _cmdTitle(cmd) {
+  if (!cmd.i18n) return _tr('cmd.', cmd.title);
+  const s = window.t ? window.t(cmd.i18n) : cmd.i18n;
+  return s === cmd.i18n ? cmd.title : s.replace(/\u00AD/g, '');
+}
 function _cmdScore(query, cmd) {
   if (!query) return 0;
   const q = query.toLowerCase();
-  const title = cmd.title.toLowerCase();
+  const title = _cmdTitle(cmd).toLowerCase();
   let best = _fuzzyScore(q, title);
   if (title.includes(q)) best = Math.max(best, 60 + (title.startsWith(q) ? 30 : 0) - title.length * 0.04);
-  const extra = ((cmd.keywords || []).join(' ') + ' ' + (cmd.section || '')).toLowerCase();
+  const extra = (cmd.title + ' ' + (cmd.keywords || []).join(' ') + ' ' + (cmd.section || '') + ' ' + _tr('cmd.', cmd.section || '')).toLowerCase();
   const es = _fuzzyScore(q, extra);
   if (es >= 0) best = Math.max(best, es * 0.5);                      // keyword match is weaker
   return best;
@@ -924,8 +986,8 @@ let _cpPrevFocus = null;
 function _cpItemHTML(c, disabled, idx) {
   return `<div class="cp-item${disabled ? ' disabled' : ''}" data-idx="${idx}" role="option"
        ${disabled ? '' : `onmousemove="_cpHover(${idx})" onclick="_cpRun(${idx})"`}>
-    <span class="cp-title">${c.title}</span>
-    <span class="cp-sec">${c.section || ''}</span>
+    <span class="cp-title">${_cmdTitle(c)}</span>
+    <span class="cp-sec">${_tr('cmd.', c.section || '')}</span>
     ${c.keys ? `<span class="cp-keys">${fmtKeys(c.keys)}</span>` : ''}
   </div>`;
 }
@@ -946,11 +1008,11 @@ function _cpRender(query) {
   } else {
     let lastSec = null;
     cmds.forEach(c => {
-      if (c.section !== lastSec) { html += `<div class="cp-sec-label">${c.section || 'Other'}</div>`; lastSec = c.section; }
+      if (c.section !== lastSec) { html += `<div class="cp-sec-label">${_tr('cmd.', c.section || '')}</div>`; lastSec = c.section; }
       const i = rows.length; rows.push(c); html += _cpItemHTML(c, dis(c), i);
     });
   }
-  list.innerHTML = rows.length ? html : `<div class="cp-empty">No matching actions</div>`;
+  list.innerHTML = rows.length ? html : `<div class="cp-empty">${window.t('ui.no_actions')}</div>`;
   const els = [...list.querySelectorAll('.cp-item')];
   _cpRows = els.map((el, i) => ({ el, cmd: rows[i], disabled: dis(rows[i]) }));
   _cpSel  = _cpRows.findIndex(r => !r.disabled);
@@ -1103,7 +1165,7 @@ function pwIsDocDirty() { return _pwDocDirty; }
 pwRegisterDirtyCheck(() => _pwDocDirty);
 
 // The ONE place a successful full-document save is recorded.  Every panel has
-// its own Save — viewer-panel's viewerSaveToFile, editor's saveToFile, layout's
+// its own Save — the viewer's viewerSaveToFile, editor's saveToFile, layout's
 // saveDocument — and each of those has three write paths (native OS dialog,
 // showSaveFilePicker, browser download).  Nine endings, all meaning the same
 // thing: the working state is on disk now.  When only the viewer's three called
@@ -1127,7 +1189,7 @@ function pwMarkSaved(sessionId) {
 // on the UI thread where the CSP forbids eval — so it cannot ask us anything at
 // close time.  Instead we PUSH the answer whenever it changes; entry.py's
 // _guard_window_close reads that cache and calls pwPromptQuit() below when a
-// close would lose work.  Callers that change per-tab state (viewer-panel's
+// close would lose work.  Callers that change per-tab state (the viewer's
 // _renderTabBar) publish too, since the flag alone does not see other tabs.
 // Starts false to match WindowApi._unsaved's default, so a clean session
 // never spends a bridge call saying so.
@@ -1165,3 +1227,118 @@ async function pwPromptQuit() {
 }
 window.pwPromptQuit = pwPromptQuit;
 
+// ── Toolbars that always fit (v3.7) ─────────────────────────────────────────
+// A bar that is too narrow drops LABELS, never buttons: `data-fit` rises until
+// the row fits, and each control says at which step it becomes an icon
+// (data-shed="1" goes first).  Measured, not a breakpoint, because the same row
+// is a third wider in German than in English.  Tooltips and the accessible
+// name survive (the text is still there, at font-size 0).
+const _FIT_BARS = ['#panel-viewer header', '#toolbar', '#panel-layout header', '#panel-layout .toolbar'];
+const _FIT_STEPS = 4;
+function fitToolbars() {
+  for (const q of _FIT_BARS) {
+    const bar = document.querySelector(q);
+    if (!bar || !bar.clientWidth || !bar.dataset) continue;   // panel not on screen
+    let step = 0;
+    bar.dataset.fit = '0';
+    while (step < _FIT_STEPS && bar.scrollWidth > bar.clientWidth) bar.dataset.fit = String(++step);
+  }
+}
+let _fitQueued = false;
+function _queueFit() {
+  if (_fitQueued) return;
+  _fitQueued = true;
+  requestAnimationFrame(() => { _fitQueued = false; fitToolbars(); });
+}
+
+// ── Accessible names and menus (v3.7) ───────────────────────────────────────
+let _a11yN = 0;
+function _a11yId(el) { return el.id || (el.id = 'a11y-' + (++_a11yN)); }
+
+// A control whose visible label is a neighbouring element gets it as its name,
+// by reference so a language change carries over.
+function _nameControls(root) {
+  root.querySelectorAll('input,select,textarea').forEach(c => {
+    if (c.type === 'hidden' || c.type === 'file' || c.closest('label') || c.title ||
+        c.hasAttribute('aria-label') || c.hasAttribute('aria-labelledby')) return;
+    let lbl = null;
+    for (let n = c.previousElementSibling; n && !lbl; n = n.previousElementSibling)
+      if (/^(LABEL|SPAN|DIV)$/.test(n.tagName) && n.textContent.trim()) lbl = n;
+    if (!lbl) return;
+    if (lbl.tagName === 'LABEL') lbl.htmlFor = _a11yId(c);
+    else c.setAttribute('aria-labelledby', _a11yId(lbl));
+  });
+}
+
+const _DIALOGS = ['custom-confirm-overlay', 'recovery-overlay', 'doc-props-modal', 'auto-bm-modal',
+  'pw-protect-modal', 'pw-open-modal', 'insert-blank-modal', 'export-modal', 'hf-modal',
+  'whats-new-modal', 'license-modal', 'table-modal-overlay'];
+function _nameDialogs() {
+  _DIALOGS.forEach(id => {
+    const box = document.querySelector('#' + id + ' > div');
+    if (!box || box.hasAttribute('role')) return;
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    const title = box.querySelector('#custom-confirm-title,[data-i18n]');
+    if (title) box.setAttribute('aria-labelledby', _a11yId(title));
+  });
+}
+
+// Right-click menus: real menu roles, and arrow keys / Enter / Esc once open.
+const _CTX_MENUS = ['viewer-ctx-menu', 'et-ctx-menu', 'pg-ctx-menu', 'bm-ctx-menu', 'context-menu'];
+function _openCtxMenu() {
+  return _CTX_MENUS.map(id => document.getElementById(id))
+    .find(m => m && getComputedStyle(m).display !== 'none') || null;
+}
+function _setupCtxMenus() {
+  _CTX_MENUS.forEach(id => {
+    const m = document.getElementById(id);
+    if (!m) return;
+    m.setAttribute('role', 'menu');
+    m.querySelectorAll('.vctx-item,.menu-item').forEach(it => {
+      it.setAttribute('role', 'menuitem');
+      it.tabIndex = -1;
+    });
+  });
+  document.addEventListener('keydown', e => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' ', 'Escape'].includes(e.key)) return;
+    const m = _openCtxMenu();
+    if (!m) return;
+    e.preventDefault(); e.stopPropagation();
+    if (e.key === 'Escape') { m.style.display = 'none'; return; }
+    const items = [...m.querySelectorAll('[role="menuitem"]')].filter(it => it.offsetParent !== null);
+    const cur = items.indexOf(document.activeElement);
+    if (e.key === 'Enter' || e.key === ' ') { if (cur >= 0) items[cur].click(); return; }
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1
+      : e.key === 'ArrowDown' ? (cur + 1) % items.length
+      : (cur <= 0 ? items.length : cur) - 1;
+    if (items[next]) items[next].focus();
+  }, true);
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  _nameControls(document);
+  _nameDialogs();
+  _setupCtxMenus();
+  // <div>s that act as buttons (the collapsed Tools tab, the add-files strip).
+  document.addEventListener('keydown', e => {
+    const el = e.target;
+    if ((e.key === 'Enter' || e.key === ' ') && el && el.matches && el.matches('div[role="button"]')) {
+      e.preventDefault(); el.click();
+    }
+  });
+  if (typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver(_queueFit);
+    _FIT_BARS.forEach(q => { const b = document.querySelector(q); if (b) ro.observe(b); });
+  }
+  // A badge appearing (Read-only, the search counter) narrows the row too.
+  if (typeof MutationObserver === 'function') {
+    const mo = new MutationObserver(_queueFit);
+    ['restricted-badge', 'clear-search-btn', 'search-info', 'page-count-badge', 'page-nav-label'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) mo.observe(el, { attributes: true, attributeFilter: ['style'], childList: true, characterData: true, subtree: true });
+    });
+  }
+  _queueFit();
+});
+window.addEventListener('pw-lang-changed', _queueFit);

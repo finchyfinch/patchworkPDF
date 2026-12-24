@@ -10,7 +10,7 @@
  * an HTML error page that res.json() rejected with
  * "Unexpected token '<', \"<!doctype\"...".
  *
- * These drive the real src/frontend/js/viewer-panel.js with a render endpoint
+ * These drive the real src/frontend/js/viewer-*.js with a render endpoint
  * the test releases by hand, so the queue's behaviour under load is observable.
  *
  * Run: node tests/js/viewer_render_queue.test.mjs

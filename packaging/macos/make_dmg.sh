@@ -38,6 +38,9 @@ echo "==> Building PatchworkPDF ${VERSION} for ${ARCH_LABEL} ($(uname -m))"
 
 # Nothing gets packaged from a tree whose tests fail.  Same gate as the Windows
 # and Linux builds; works with or without pytest on the build machine.
+echo "==> Checking package versions"
+python3 tools/check_deps.py
+
 echo "==> Running regression tests"
 if ! python3 tools/run_tests.py --quiet; then
   echo "" >&2

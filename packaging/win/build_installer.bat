@@ -25,6 +25,28 @@ if not defined APP_VERSION (
 echo  Version: %APP_VERSION%
 echo.
 
+REM -- Step 0: A private Python environment holding exactly the pinned packages
+REM Building with whatever this PC's Python happened to have shipped versions
+REM older than requirements.txt asks for, with published security advisories.
+REM Everything below runs from .venv-build; delete that folder to start afresh.
+echo  [0/5] Preparing the build environment (.venv-build)...
+echo.
+set /p PYVER=<.python-version
+REM An environment made by another Python version is made again
+if exist .venv-build\Scripts\python.exe .venv-build\Scripts\python -c "import sys; sys.exit('%%d.%%d' %% sys.version_info[:2] != '%PYVER%')"
+if errorlevel 1 rmdir /s /q .venv-build
+if exist .venv-build\Scripts\python.exe goto :venv_ready
+py -%PYVER% -m venv .venv-build
+if errorlevel 1 python -m venv .venv-build
+if errorlevel 1 goto :deps_error
+:venv_ready
+.venv-build\Scripts\python -m pip install --disable-pip-version-check -q -r requirements.txt -c constraints.txt pytest
+if errorlevel 1 goto :deps_error
+.venv-build\Scripts\python tools\check_deps.py
+if errorlevel 1 goto :deps_error
+set "PATH=%CD%\.venv-build\Scripts;%PATH%"
+echo.
+
 REM -- Step 1: Run the regression tests
 REM Nothing gets packaged from a tree whose tests fail. This is the same gate
 REM the macOS and Linux builds run (tools\run_tests.py), and it works with or
@@ -73,6 +95,16 @@ if not exist "%BUILD_DIR%\PatchworkPDF.exe" goto :no_exe
 
 echo  Found: %BUILD_DIR%
 
+REM -- Optional: Authenticode signing
+REM Set PATCHWORK_SIGN_CMD to a command that takes the file to sign as its last
+REM argument (see docs\BUILD_AND_DEPLOY_WINDOWS.md).  Without it the build is
+REM unsigned and says so; with it, a failed signature stops the build.
+REM (goto, not a block: a ")" in the command's path would end the block early)
+if not defined PATCHWORK_SIGN_CMD goto :app_signed
+%PATCHWORK_SIGN_CMD% "%BUILD_DIR%\PatchworkPDF.exe"
+if errorlevel 1 goto :sign_error
+:app_signed
+
 REM -- Step 5: Locate Inno Setup
 echo.
 echo  [5/5] Building installer package (Inno Setup)...
@@ -99,11 +131,16 @@ if not exist Output mkdir Output
 
 "%ISCC%" "/DBuildDir=%BUILD_DIR%" "/DAppVersion=%APP_VERSION%" "/DAppVersionInfo=%APP_VERSION_INFO%" packaging\win\installer.iss
 if errorlevel 1 goto :iscc_error
+if not defined PATCHWORK_SIGN_CMD goto :installer_signed
+%PATCHWORK_SIGN_CMD% "Output\PatchworkPDF_Setup_%APP_VERSION%.exe"
+if errorlevel 1 goto :sign_error
+:installer_signed
 
 echo.
 echo  ============================================================
 echo    SUCCESS!
 echo    Installer is ready in:  Output\
+if not defined PATCHWORK_SIGN_CMD echo    NOTE: not code signed (PATCHWORK_SIGN_CMD is not set)
 echo  ============================================================
 echo.
 pause
@@ -112,6 +149,19 @@ exit /b 0
 REM -- Error handlers
 REM  All error exits use goto labels so no (...) blocks are needed.
 REM  This avoids CMD mis-parsing the ) in "Program Files (x86)" as a block close.
+
+:deps_error
+echo.
+echo  ERROR: The build environment does not match requirements.txt (see above).
+echo  Nothing has been built. Delete .venv-build and run this again.
+pause
+exit /b 1
+
+:sign_error
+echo.
+echo  ERROR: Code signing failed. Do not publish this build.
+pause
+exit /b 1
 
 :tests_failed
 echo.

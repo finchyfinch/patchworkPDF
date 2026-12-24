@@ -30,7 +30,8 @@ import pytest
 import entry
 from pdf import ocr_utils
 from routes import editor as _editor
-from routes import viewer as _viewer
+from routes import viewer as _viewer  # noqa: E402
+from pdf import page_text  # noqa: E402
 
 
 @pytest.fixture(scope='module', autouse=True)
@@ -227,7 +228,7 @@ def test_selection_on_a_reopened_scan_OCRs_the_rest_of_the_page(
         client, monkeypatch):
     sid = _session(_edited_scan(client), 'mx_sel')
     try:
-        chars = _viewer._get_page_chars(_rec(sid)['pdf_bytes'])
+        chars = page_text._get_page_chars(_rec(sid)['pdf_bytes'])
         vis = [c for c in chars if c['c'].strip()]
         x1 = min(c['x'] for c in vis); x2 = max(c['x'] + c['w'] for c in vis)
         y1 = min(c['y'] for c in vis); y2 = max(c['y'] + c['h'] for c in vis)
@@ -426,11 +427,11 @@ def test_block_alignment_is_read_from_the_rows(rows, want):
     items = []
     for i, row in enumerate(rows):
         items += [_run(t, x, x2, 500 - i * 10) for t, x, x2 in row]
-    assert _viewer._block_alignment(items, 4.2, 10.8)[0] == want
+    assert page_text._block_alignment(items, 4.2, 10.8)[0] == want
 
 
 def test_a_single_row_stays_left():
-    assert _viewer._block_alignment([_run('a', 72, 90, 500)], 4.2, 10.8) == ('left', None)
+    assert page_text._block_alignment([_run('a', 72, 90, 500)], 4.2, 10.8) == ('left', None)
 
 
 def test_right_aligned_lines_end_on_the_original_edge():

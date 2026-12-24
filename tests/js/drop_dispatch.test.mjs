@@ -121,7 +121,7 @@ test('a late viewer push is ignored too', async () => {
   eq(calls.upload, 1, 'fallback ran');
   let opened = 0;
   h.ctx._testViewerOpen = () => { opened += 1; };
-  // Mirrors onViewerFilesDropped's guard in viewer-panel.js.
+  // Mirrors onViewerFilesDropped's guard in viewer-*.js.
   h.run('window.onViewerFilesDropped = function (paths) {' +
         '  if (!paths || !paths.length) return;' +
         '  if (typeof claimNativeDrop === "function" && !claimNativeDrop()) return;' +

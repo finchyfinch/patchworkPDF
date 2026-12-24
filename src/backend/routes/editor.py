@@ -26,8 +26,15 @@ from pdf import font_guess as _font_guess
 from platform_io import font_assets as _font_assets
 from pdf.ocr_utils import _NATIVE_LOCK
 from pdf import pdf_core as _pdf_core
-from pypdf.generic import NameObject, DecodedStreamObject, ArrayObject, DictionaryObject
+from pypdf.generic import NameObject, DecodedStreamObject, ArrayObject
 from flask import request, jsonify
+from pdf.edit_fonts import (_NativeFont, _cap_ratio, _ensure_font, _fit_to_available,
+                            _rl_to_basefont, _safe_pdf_str, _safe_rl_font,
+                            _same_line_neighbour_x)
+from pdf.content_edit import (_burn_redactions_into_images, _ensure_extgstate,
+                              _get_injection_ctm, _invert_matrix,
+                              _scrub_injections_at_positions, _scrub_text_under_redactions)
+from pdf.edit_items import _drop_ocr_under_native
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +50,6 @@ _OCR_UNAVAILABLE_REASON = None
 _INIT_DONE = False
 _INIT_LOCK = _editor_threading.Lock()
 
-GHOST_OVERLAP_THRESH = 0.4
 
 # ── OCR result cache ──────────────────────────────────────────────────────────
 # Tesseract OCR is deterministic for a given page image, but it's re-run every
@@ -157,105 +163,12 @@ def _render_page_hires(pdf_bytes, scale=EDITOR_SCALE):
 # on rotated scans).  apply_edits() inverts this with display_to_raw() on save.
 # All of this is a no-op for /Rotate 0, so unrotated pages are unaffected.
 
-def _rot_pt_raw_to_display(x, y, rotate, raw_W, raw_H):
-    """Map a point (y-up) from raw content space to the displayed (post-/Rotate)
-    frame pdfium renders.  Exact inverse of apply_edits' display_to_raw()."""
-    if rotate == 90:
-        return y, raw_W - x
-    if rotate == 180:
-        return raw_W - x, raw_H - y
-    if rotate == 270:
-        return raw_H - y, x
-    return x, y
-
-
-def _orient_text_items_for_display(items, rotate, raw_W, raw_H):
-    """Map each text item's coords from raw content space into the upright
-    display frame.  Box corners are transformed and re-normalised; original_x/y
-    track the new bottom-left.  Identity for /Rotate 0; non-text items pass
-    through untouched."""
-    if not rotate:
-        return items
-    out = []
-    for it in items:
-        if it.get('type') != 'text':
-            out.append(it)
-            continue
-        n = dict(it)
-        ax, ay = _rot_pt_raw_to_display(float(it['x']),  float(it['y']),  rotate, raw_W, raw_H)
-        bx, by = _rot_pt_raw_to_display(float(it['x2']), float(it['y2']), rotate, raw_W, raw_H)
-        n['x'],  n['y']  = min(ax, bx), min(ay, by)
-        n['x2'], n['y2'] = max(ax, bx), max(ay, by)
-        if 'original_x' in n: n['original_x'] = n['x']
-        if 'original_y' in n: n['original_y'] = n['y']
-        if 'baseline_y' in n:
-            # box bottom ≈ baseline, less any descent OCR measured (upright frame)
-            n['baseline_y'] = n['y'] + float(it.get('descent') or 0.0)
-        # `size` is the ink height, measured along raw y.  A quarter turn swaps
-        # the axes, so for text that reads upright on screen raw y is the run's
-        # LENGTH: a "5" came through as 9.4pt (its width) and the panel showed
-        # no usable size.  Re-measure it in the frame the user sees.
-        if rotate in (90, 270) and 'size' in n:
-            n['size'] = round(n['y2'] - n['y'], 3)
-        out.append(n)
-    return out
-
-
-def _editor_display_orientation(pdf_bytes, page_h, text_items, page_top, page_left):
-    """Orient extracted items + canvas origin for the editor on a rotated page.
-
-    Returns (text_items, page_top, page_left).  On a rotated, uncropped page the
-    items are mapped raw→display and the canvas origin is moved to the display
-    frame (pageTop = display height, pageLeft = 0).  Unchanged for /Rotate 0 and
-    for cropped pages (CropBox != MediaBox), which keep the existing behaviour."""
-    try:
-        pg = _pypdf.PdfReader(io.BytesIO(pdf_bytes)).pages[0]
-        rotate = int(pg.get('/Rotate', 0)) % 360
-        if not rotate:
-            return text_items, page_top, page_left
-        mb, cb = pg.mediabox, pg.cropbox
-        cropped = (abs(float(cb.left)   - float(mb.left))   > 0.5 or
-                   abs(float(cb.bottom) - float(mb.bottom)) > 0.5 or
-                   abs(float(cb.width)  - float(mb.width))  > 0.5 or
-                   abs(float(cb.height) - float(mb.height)) > 0.5)
-        if cropped:
-            logger.warning('[editor_rotate] cropped+rotated page; leaving coords '
-                           'in raw space (unsupported combination)')
-            return text_items, page_top, page_left
-        ti = _orient_text_items_for_display(
-            text_items, rotate, float(mb.width), float(mb.height))
-        return ti, float(page_h), 0.0
-    except Exception:
-        logger.exception('[editor_rotate] orientation failed; using raw coords')
-        return text_items, page_top, page_left
-
 
 def _to_float(v):
     try:
         return float(v)
     except (TypeError, ValueError):
         return 0.0
-
-
-# Cap-height ratios (capHeight / em) for the base-14 standard fonts.  Bundled
-# fonts are looked up via font_assets.  Used to convert a measured visual glyph
-# height (e.g. from OCR) into the em size that renders at that height.
-_BASE14_CAP_H = {
-    'Helvetica': 0.718, 'Helvetica-Bold': 0.718,
-    'Helvetica-Oblique': 0.718, 'Helvetica-BoldOblique': 0.718,
-    'Times-Roman': 0.662, 'Times-Bold': 0.676,
-    'Times-Italic': 0.653, 'Times-BoldItalic': 0.676,
-    'Courier': 0.571, 'Courier-Bold': 0.571,
-    'Courier-Oblique': 0.571, 'Courier-BoldOblique': 0.571,
-}
-
-
-def _cap_ratio(rl_font):
-    """Cap-height/em ratio for any logical font (bundled or base-14)."""
-    r = _font_assets.cap_height_ratio(rl_font)
-    if r is not None:
-        return r
-    return _BASE14_CAP_H.get(rl_font, 0.718)
 
 
 def _ocr_box_ratio(text, rl_font):
@@ -281,94 +194,6 @@ def _ocr_box_ratio(text, rl_font):
     if top is None or (top - bot) < 0.05:
         return None
     return top - bot
-
-
-# PDF font-descriptor /Flags bits (PDF 32000-1 §9.8.2) — passed through from
-# pdfium's per-char FPDFText_GetFontInfo so style/family detection no longer
-# depends on the font NAME alone (subset fonts often have meaningless names).
-_FD_FIXED_PITCH = 1 << 0
-_FD_SERIF       = 1 << 1
-_FD_ITALIC      = 1 << 6
-_FD_FORCE_BOLD  = 1 << 18
-
-
-def _safe_rl_font(name, flags=0, weight=0):
-    """Map a native PDF font name to a logical editor font.
-
-    Phase C — native font matching: recognised typeface families are mapped to
-    the *bundled* faces (Calibri/Arial/TimesNR/CourierNew via Carlito/Liberation)
-    so an edited native run embeds and previews as a close match to the original
-    instead of collapsing to base-14 Helvetica.  This is deterministic — we know
-    the real /BaseFont name, no glyph-image guessing.
-
-    *flags* (font-descriptor /Flags) and *weight* (OS/2 weight class, 400=regular
-    700=bold) refine the match when available: bold/italic faces whose name does
-    not say so (common in subsetted fonts) are still detected, and unrecognised
-    names with the Serif/FixedPitch descriptor bits map to the matching bundled
-    family rather than collapsing to Helvetica.
-
-    Liberation Sans/Serif/Mono are metric-identical to Arial/Times/Courier, so
-    mapping those to the bundled faces is visually lossless and adds true WYSIWYG
-    + portability (the font travels with the file).  Genuinely unrecognised fonts
-    fall back to base-14 Helvetica (unchanged behaviour, no embedding).
-    """
-    n = (name or '').lower()
-    if '+' in n:                       # strip subset prefix (ABCDEF+Arial-Bold)
-        n = n.split('+', 1)[1]
-    flags  = flags or 0
-    weight = weight or 0
-    # Weight 700+ only.  pdfium's FPDFText_GetFontWeight ESTIMATES the weight
-    # (StemV x 5) when the descriptor has no /FontWeight, and a REGULAR face
-    # with a sturdy stem lands on 600: Century Gothic (StemV 120) read as bold
-    # and every edit came back heavier than the text it replaced (v3.4).
-    # A genuine semibold says so in its name.
-    is_bold   = (any(x in n for x in ('bold', 'black', 'heavy', 'semibold', 'demibold', 'demi'))
-                 or weight >= 700 or bool(flags & _FD_FORCE_BOLD))
-    is_italic = (any(x in n for x in ('italic', 'oblique', 'slant'))
-                 or bool(flags & _FD_ITALIC))
-
-    def _variant(base):
-        if is_bold and is_italic: return base + '-BoldItalic'
-        if is_bold:               return base + '-Bold'
-        if is_italic:             return base + '-Italic'
-        return base
-
-    # Monospace / typewriter
-    if any(x in n for x in ('courier', 'mono', 'consol', 'inconsolata', 'typewriter')):
-        return _variant('CourierNew')
-    # Sans faces whose names would otherwise trip the serif list below
-    # ("Century Gothic" contains "century") or that set the descriptor's Serif
-    # bit regardless (Century Gothic's subsets do).  Checked FIRST.
-    if any(x in n for x in ('gothic', 'futura', 'avant', 'gill', 'montserrat',
-                            'poppins', 'raleway', 'nunito', 'myriad', 'frutiger',
-                            'univers', 'sans serif', 'sansserif', 'sans-serif')):
-        return _variant('Arial')
-    # Serif
-    if any(x in n for x in ('times', 'roman', 'serif', 'georgia', 'garamond', 'cambria',
-                            'minion', 'palatino', 'antiqua', 'century', 'plantin',
-                            'caslon', 'baskerville', 'sabon', 'constantia')):
-        return _variant('TimesNR')
-    # Calibri family
-    if any(x in n for x in ('calibri', 'carlito')):
-        return _variant('Calibri')
-    # Other common humanist/grotesque sans → Arial (metric-identical to Arial/Helvetica)
-    if any(x in n for x in ('arial', 'helvetica', 'liberation sans', 'segoe', 'verdana',
-                            'tahoma', 'trebuchet', 'franklin', 'open sans', 'roboto',
-                            'lato', 'corbel', 'candara', 'sans')):
-        return _variant('Arial')
-
-    # Name unrecognised — classify by descriptor flags when present
-    if flags & _FD_FIXED_PITCH:
-        return _variant('CourierNew')
-    if flags & _FD_SERIF:
-        return _variant('TimesNR')
-
-    # Unrecognised → base-14 Helvetica (no embedding, unchanged behaviour)
-    if is_bold and is_italic: return 'Helvetica-BoldOblique'
-    if is_bold:               return 'Helvetica-Bold'
-    if is_italic:             return 'Helvetica-Oblique'
-    return 'Helvetica'
-
 
 
 def is_image_only_page(pdf_bytes):
@@ -462,34 +287,6 @@ def is_mixed_scan_page(pdf_bytes):
     except Exception:
         logger.debug('[mixed] detection failed', exc_info=True)
         return False
-
-
-def _drop_ocr_under_native(ocr_items, native_items, frac=0.5):
-    """OCR words whose box is mostly covered by a native run.
-
-    On a mixed page the raster the OCR reads already shows the native text
-    (the edits are drawn into it), so without this every edited word would be
-    offered twice — once as the native run, once as OCR of its own pixels.
-    """
-    boxes = [(float(n['x']), float(n['y']), float(n['x2']), float(n['y2']))
-             for n in native_items
-             if n.get('x') is not None and n.get('x2') is not None]
-    if not boxes:
-        return ocr_items
-    kept = []
-    for it in ocr_items:
-        if it.get('x') is None or it.get('x2') is None:
-            kept.append(it)            # sentinels (__ocr_notice__) pass through
-            continue
-        x1, y1 = float(it['x']), float(it['y'])
-        x2, y2 = float(it['x2']), float(it['y2'])
-        a = max((x2 - x1) * (y2 - y1), 1e-6)
-        under = any(max(0.0, min(x2, bx2) - max(x1, bx1)) *
-                    max(0.0, min(y2, by2) - max(y1, by1)) / a >= frac
-                    for bx1, by1, bx2, by2 in boxes)
-        if not under:
-            kept.append(it)
-    return kept
 
 
 def _image_is_fully_transparent(img_obj):
@@ -763,7 +560,6 @@ def extract_pdf_images(pdf_bytes, exclude_xobj_names=None):
         i += 1
 
     return results
-
 
 
 def ocr_extract_text_items(pdf_bytes, scale=None, progress_cb=None):
@@ -1934,193 +1730,6 @@ def extract_page_elements(pdf_bytes, allow_ocr_fallback=True, progress_cb=None):
 
     return page_w, page_h, page_top, page_bottom, text_items, graphic_items
 
-def _get_injection_ctm(pypdf_page):
-    """
-    Detect the effective CTM at the END of the content stream.
-    This is what newly appended content will see as its starting CTM.
-
-    Only cm operators at q/Q nesting depth 0 persist to end of stream.
-    Operators inside q/Q pairs are undone by Q and do NOT affect appended content.
-    Returns (a,b,c,d,e,f) or None if identity.
-
-    Uses raw content stream tokenisation rather than extract_text() visitor,
-    because extract_text() fires no callbacks on image-only (scanned) pages.
-    """
-
-    def _is_nontrivial(a, b, c, d, e, f):
-        # Only the identity matrix is trivial; any scaling/rotation/translation
-        # must be detected so its inverse is pre-applied before injected markup.
-        # Previously this returned False for any positive-scaling matrix, which
-        # caused markup on scanner-generated PDFs (depth-0 scaling CTM such as
-        # "0.24 0 0 0.24 0 0 cm") to be rendered at the wrong size/position.
-        return not (abs(a - 1.0) < 0.001 and abs(d - 1.0) < 0.001 and
-                    abs(b) < 0.001 and abs(c) < 0.001 and
-                    abs(e) < 0.001 and abs(f) < 0.001)
-
-    # Read raw content stream bytes
-    try:
-        contents = pypdf_page.get('/Contents')
-        if contents is None:
-            return None
-
-        obj = contents.get_object() if hasattr(contents, 'get_object') else contents
-        if isinstance(obj, ArrayObject):
-            raw = b'\n'.join(
-                o.get_object().get_data() for o in obj
-                if hasattr(o.get_object(), 'get_data')
-            )
-        elif hasattr(obj, 'get_data'):
-            raw = obj.get_data()
-        else:
-            return None
-    except Exception:
-        return None
-
-    # Tokenise: split on whitespace, collect runs of 6 numbers followed by 'cm'
-    tokens = raw.split()
-    depth = 0
-    top_level_ctms = []
-    i = 0
-    while i < len(tokens):
-        tok = tokens[i]
-        if tok == b'q':
-            depth += 1
-        elif tok == b'Q':
-            depth = max(0, depth - 1)
-        elif tok == b'cm' and i >= 6 and depth == 0:
-            try:
-                nums = [float(tokens[i-6+j]) for j in range(6)]
-                a,b,c,d,e,f = nums
-                if _is_nontrivial(a,b,c,d,e,f):
-                    top_level_ctms.append((round(a,6),round(b,6),round(c,6),
-                                           round(d,6),round(e,6),round(f,6)))
-            except Exception:
-                pass
-        i += 1
-
-    if top_level_ctms:
-        # Return the LAST top-level cm (cumulative effect at end of stream)
-        return top_level_ctms[-1]
-    return None
-
-def _invert_matrix(a,b,c,d,e,f):
-    """Compute inverse of 2D affine matrix."""
-    det = a*d - b*c
-    if abs(det) < 1e-10:
-        return None
-    return d/det, -b/det, -c/det, a/det, (c*f-d*e)/det, (b*e-a*f)/det
-
-# ── Fitting a replacement into the space its original occupied ───────────────
-# PDF is fixed-layout: injected text cannot push its neighbours along, so a
-# replacement longer than the run it replaces simply draws over the next word.
-# ("Invoice No: 106688" edited to "Statement" rendered as "StatementNo: 106688".)
-# The only honest fix is to measure the gap and make the text fit it.
-#
-# Condense first (Tz), shrink only if condensing is not enough: Tz keeps the
-# baseline, the cap height and the line's optical rhythm, so a few percent is
-# invisible, whereas a smaller font size is immediately obvious next to its
-# unchanged neighbours.
-_FIT_MIN_TZ    = 80.0   # below this, condensing starts to look like a defect
-_FIT_MIN_SCALE = 0.55   # and below this the text is too small to be worth having
-_FIT_GAP_PTS   = 0.25   # hairline of clearance once we are reflowing anyway
-_FIT_BAND      = 0.35   # share of height that must overlap to count as same-line
-# Adjacent runs on a justified or kerned line sit a point or two apart, and
-# extraction rounds their boxes, so a sub-point overrun is inside the noise.
-# Without this every other edit would be condensed for an overlap nobody could
-# see, which is its own kind of wrong.
-_FIT_SLACK_PTS = 1.0
-
-
-def _same_line_neighbour_x(orig, elements, skip_ids):
-    """Left edge of the nearest thing to the RIGHT of *orig* on its own line,
-    or None when the rest of the line is free.
-
-    None means "do not constrain".  That is deliberate: with no measured
-    obstacle there is nothing to collide with, and inventing a page-edge limit
-    would mean guessing at a coordinate frame for no benefit.
-    """
-    try:
-        ox, oy  = float(orig['x']), float(orig['y'])
-        ox2     = float(orig['x2'])
-        oy2     = float(orig['y2'])
-    except (KeyError, TypeError, ValueError):
-        return None
-    oh = max(oy2 - oy, 0.1)
-    best = None
-    for el in elements:
-        if el is orig or el.get('type') != 'text' or el.get('deleted'):
-            continue
-        if el.get('id') in skip_ids:      # being deleted or moved away: not an obstacle
-            continue
-        try:
-            ex, ey, ey2 = float(el['x']), float(el['y']), float(el['y2'])
-        except (KeyError, TypeError, ValueError):
-            continue
-        # Same line? Measure vertical overlap rather than comparing baselines:
-        # OCR boxes on one line vary with ascenders and descenders.
-        ov = min(oy2, ey2) - max(oy, ey)
-        if ov < _FIT_BAND * min(oh, max(ey2 - ey, 0.1)):
-            continue
-        # To the right? Compare against our own START, so a neighbour whose box
-        # slightly overlaps ours (common in OCR) still counts.
-        if ex <= ox + 0.5:
-            continue
-        if best is None or ex < best:
-            best = ex
-    return best
-
-
-def _fit_to_available(text, size, rl_font, x, limit_x, min_x2=None, measure=None):
-    """(size, tz, overflows) for rendering *text* inside limit_x.
-
-    Returns the original size and no scaling whenever the text already fits —
-    the overwhelmingly common case — so a normal edit is byte-for-byte what it
-    was before this existed.
-
-    `overflows` is True when even the floors leave the text wider than the gap.
-    The floors are not a failure to try harder: replacing a word with a sentence
-    cannot be made to fit AND stay readable, and silently rendering 3pt text
-    loses the content just as surely as overlapping does.  So this fits as far
-    as it can and says when that was not far enough, which is the one thing the
-    caller cannot work out for itself.
-    """
-    # Never eat the word space.  Stopping just short of the next word's ink is
-    # technically not an overlap, but "Invoice No:" edited to "Statement" then
-    # reads "StatementNo:" — the complaint in a different costume.  So keep as
-    # much of the gap the original left as a space in this font would occupy.
-    keep = _FIT_GAP_PTS
-    # *measure* (text, size) -> width, for text set in the DOCUMENT'S own font
-    # (_NativeFont), whose widths are not in any bundled face.
-    _sw = measure or (lambda t, sz: _font_assets.string_width(rl_font, t, sz))
-    space = _sw(' ', size) or size * 0.25
-    if min_x2 is not None:
-        trailing = limit_x - float(min_x2)
-        if trailing > 0:
-            keep = max(keep, min(trailing, space))
-    avail = (limit_x - keep) - x
-    # And the replacement is ALWAYS allowed at least the room the original had.
-    # Extraction routinely reports a neighbouring run starting inside the
-    # previous one's box — adjacent runs, kerned pairs, slack OCR boxes — and
-    # taking that at face value condensed a replacement that was SHORTER than
-    # what it replaced.  Nothing that fits where the original sat can make the
-    # page worse than it already was.
-    if min_x2 is not None:
-        avail = max(avail, float(min_x2) - x)
-    natural = _sw(text, size)
-    if avail <= 0:
-        # Nowhere to put it at all; squashing to nothing would be worse.
-        return size, 100.0, natural > 0
-    if natural <= 0 or natural <= avail + _FIT_SLACK_PTS:
-        return size, 100.0, False
-    # Acting at all, so aim for a hairline of clearance rather than dead level.
-    target = max(avail - _FIT_GAP_PTS, 0.1)
-    tz = max(_FIT_MIN_TZ, (target / natural) * 100.0)
-    if natural * (tz / 100.0) <= target:
-        return size, tz, False
-    # Condensing alone is not enough — take the rest out of the font size.
-    scale = max(_FIT_MIN_SCALE, target / (natural * (tz / 100.0)))
-    return size * scale, tz, (natural * (tz / 100.0) * scale) > avail + 0.5
-
 
 # ── Reusing the document's OWN font for a replacement ───────────────────────
 #
@@ -2132,931 +1741,6 @@ def _fit_to_available(text, size, rl_font, x, limit_x, min_x2=None, measure=None
 # checked per edit and falls back to the bundled lookalike when a glyph is
 # missing.  Simple (single-byte) fonts only; a Type0/CID font, a Type3 font or
 # one we cannot map from Unicode is left to the fallback.
-
-_NATIVE_SIMPLE_SUBTYPES = ('/TrueType', '/Type1', '/MMType1')
-_TOUNI_PAIR  = re.compile(rb'<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>')
-_TOUNI_RANGE = re.compile(rb'<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(<[0-9A-Fa-f]+>|\[[^\]]*\])')
-
-
-def _norm_font_name(name):
-    n = str(name or '').lstrip('/')
-    if '+' in n[:8]:
-        n = n.split('+', 1)[1]
-    return re.sub(r'[^a-z0-9]', '', n.lower())
-
-
-def _utf16_hex(h):
-    try:
-        return bytes.fromhex(h.decode() if isinstance(h, bytes) else h).decode('utf-16-be')
-    except Exception:
-        return None
-
-
-def _parse_to_unicode(data):
-    """{code: unicode string} from a ToUnicode CMap (bfchar + bfrange)."""
-    out = {}
-    for blk in re.findall(rb'beginbfchar(.*?)endbfchar', data, re.S):
-        for a, b in _TOUNI_PAIR.findall(blk):
-            u = _utf16_hex(b)
-            if u is not None:
-                out[int(a, 16)] = u
-    for blk in re.findall(rb'beginbfrange(.*?)endbfrange', data, re.S):
-        for a, b, dst in _TOUNI_RANGE.findall(blk):
-            lo, hi = int(a, 16), int(b, 16)
-            if hi - lo > 0xFFFF:
-                continue
-            if dst.startswith(b'['):
-                for i, h in enumerate(re.findall(rb'<([0-9A-Fa-f]+)>', dst)):
-                    u = _utf16_hex(h)
-                    if u is not None:
-                        out[lo + i] = u
-            else:
-                base = _utf16_hex(dst[1:-1])
-                if not base:
-                    continue
-                for i, code in enumerate(range(lo, hi + 1)):
-                    out[code] = base[:-1] + chr(ord(base[-1]) + i)
-    return out
-
-
-class _NativeFont:
-    """A simple font already on the page, usable for new text when it has
-    every glyph the text needs."""
-
-    def __init__(self, ref, uni_to_code, widths, first_char, missing_w):
-        self.ref = ref
-        self.uni_to_code = uni_to_code
-        self.widths = widths
-        self.first_char = first_char
-        self.missing_w = missing_w
-        self.res_name = None
-
-    # -- discovery ----------------------------------------------------------
-    @classmethod
-    def find(cls, page, font_name):
-        """The font named *font_name* (pdfium's name for the run) among the
-        page's resources and those of its form XObjects, or None."""
-        want = _norm_font_name(font_name)
-        if not want:
-            return None
-        try:
-            for ref, fdict in cls._walk_fonts(page.get('/Resources'), 0, set()):
-                if _norm_font_name(fdict.get('/BaseFont')) == want:
-                    nf = cls._from_dict(ref, fdict)
-                    if nf is not None:
-                        return nf
-        except Exception:
-            logger.debug('[NATIVE_FONT] lookup failed', exc_info=True)
-        return None
-
-    @classmethod
-    def _walk_fonts(cls, res, depth, seen):
-        if res is None or depth > 4:
-            return
-        res = res.get_object()
-        fonts = res.get('/Font')
-        if fonts is not None:
-            fonts = fonts.get_object()
-            for k in fonts:
-                ref = fonts.raw_get(k) if hasattr(fonts, 'raw_get') else fonts[k]
-                yield ref, fonts[k].get_object()
-        xobjs = res.get('/XObject')
-        if xobjs is not None:
-            xobjs = xobjs.get_object()
-            for k in xobjs:
-                xo = xobjs[k].get_object()
-                if id(xo) in seen or xo.get('/Subtype') != '/Form':
-                    continue
-                seen.add(id(xo))
-                yield from cls._walk_fonts(xo.get('/Resources'), depth + 1, seen)
-
-    @classmethod
-    def _from_dict(cls, ref, f):
-        if f.get('/Subtype') not in _NATIVE_SIMPLE_SUBTYPES:
-            return None
-        widths = f.get('/Widths')
-        if widths is None:
-            return None
-        widths = [float(w) for w in widths.get_object()]
-        first = int(f.get('/FirstChar', 0))
-        fd = f.get('/FontDescriptor')
-        fd = fd.get_object() if fd is not None else {}
-        missing = float(fd.get('/MissingWidth', 0) or 0)
-        u2c = {}
-        tu = f.get('/ToUnicode')
-        if tu is not None:
-            for code, u in _parse_to_unicode(tu.get_object().get_data()).items():
-                if 0 <= code <= 255 and len(u) == 1 and u not in u2c:
-                    u2c[u] = code
-        else:
-            enc = f.get('/Encoding')
-            enc = enc.get_object() if enc is not None else None
-            if enc != '/WinAnsiEncoding':
-                return None          # an encoding we would have to guess at
-            for code in range(32, 256):
-                try:
-                    u = bytes([code]).decode('cp1252')
-                except UnicodeDecodeError:
-                    continue
-                u2c.setdefault(u, code)
-        if not u2c:
-            return None
-        return cls(ref, u2c, widths, first, missing)
-
-    # -- use ----------------------------------------------------------------
-    def _w(self, code):
-        i = code - self.first_char
-        if 0 <= i < len(self.widths):
-            return self.widths[i]
-        return self.missing_w
-
-    def can_draw(self, text):
-        """Every character mapped, with a real advance (a subset keeps the
-        code slots of glyphs it dropped, at width 0).  A space it lacks is
-        fine: it becomes a positioning gap (see tj_items)."""
-        if not text:
-            return False
-        for ch in text:
-            if ch == ' ' and ' ' not in self.uni_to_code:
-                continue
-            code = self.uni_to_code.get(ch)
-            if code is None or (ch != ' ' and self._w(code) <= 0):
-                return False
-        return True
-
-    def _space_units(self):
-        code = self.uni_to_code.get(' ')
-        return self._w(code) if code is not None else 278.0
-
-    def width(self, text, size):
-        total = 0.0
-        for ch in text:
-            code = self.uni_to_code.get(ch)
-            total += self._w(code) if code is not None else (
-                self._space_units() if ch == ' ' else 0.0)
-        return total / 1000.0 * size
-
-    def tj_items(self, text):
-        """TJ array body: hex strings, with an unmapped space turned into a
-        negative adjustment of one space's width."""
-        parts, buf = [], bytearray()
-        for ch in text:
-            code = self.uni_to_code.get(ch)
-            if code is None and ch == ' ':
-                if buf:
-                    parts.append('<%s>' % buf.hex()); buf = bytearray()
-                parts.append('%d' % -round(self._space_units()))
-            else:
-                buf.append(code)
-        if buf:
-            parts.append('<%s>' % buf.hex())
-        return ' '.join(parts)
-
-    def resource_name(self, page):
-        """Name the font is reachable by from the PAGE's own /Font dict (our
-        injected block runs at page level), adding it there if it lived only
-        inside a form XObject."""
-        if self.res_name:
-            return self.res_name
-        res = page['/Resources'].get_object()
-        if '/Font' not in res:
-            res[NameObject('/Font')] = DictionaryObject()
-        fonts = res['/Font'].get_object()
-        target = self.ref.get_object()
-        for k in fonts:
-            if fonts[k].get_object() is target:
-                self.res_name = k
-                return k
-        i = 1
-        while '/PWNF%d' % i in fonts:
-            i += 1
-        self.res_name = '/PWNF%d' % i
-        fonts[NameObject(self.res_name)] = self.ref
-        return self.res_name
-
-
-def _rl_to_basefont(rl_font):
-    return {
-        'Helvetica':            'Helvetica',
-        'Helvetica-Bold':       'Helvetica-Bold',
-        'Helvetica-Oblique':    'Helvetica-Oblique',
-        'Helvetica-BoldOblique':'Helvetica-BoldOblique',
-        'Times-Roman':          'Times-Roman',
-        'Times-Bold':           'Times-Bold',
-        'Times-Italic':         'Times-Italic',
-        'Courier':              'Courier',
-        'Courier-Bold':         'Courier-Bold',
-    }.get(rl_font, 'Helvetica')
-
-
-def _ensure_font(writer, page, base_font_name):
-    """Ensure font is in page /Resources and return its resource name string."""
-
-    # Resolve existing resources (may be an indirect ref after writer.append())
-    res_ref = page.get('/Resources')
-    old_resources = res_ref.get_object() if hasattr(res_ref, 'get_object') else res_ref
-    if old_resources is None:
-        old_resources = DictionaryObject()
-
-    # Resolve existing /Font sub-dict
-    fonts_ref = old_resources.get('/Font')
-    if hasattr(fonts_ref, 'get_object'):
-        fonts = fonts_ref.get_object()
-    elif fonts_ref is not None:
-        fonts = fonts_ref
-    else:
-        fonts = DictionaryObject()
-
-    # Check if already present — early return, no resource rebuild needed.
-    #
-    # The match must be strict: callers emit one-byte WinAnsi strings via
-    # `(text) Tj`, so reusing a /Type0 composite (/Identity-H consumes bytes in
-    # PAIRS) renders the text as CJK CIDs or as nothing at all — the edited word
-    # silently disappears.  A subset-prefixed font (BCDEEE+Helvetica) is unsafe
-    # for the same reason plus a second one: it carries only the glyphs the
-    # document already used, so newly typed characters come out blank.  Hence
-    # exact base name, simple subtype, explicit WinAnsiEncoding — which a font
-    # we created on an earlier pass always satisfies.  (font_assets.
-    # ensure_embedded_font applies the same rule for bundled faces.)
-    for name, ref in fonts.items():
-        try:
-            obj  = ref.get_object() if hasattr(ref, 'get_object') else ref
-            base = str(obj.get('/BaseFont', '')).lstrip('/')
-            if (base == base_font_name
-                    and str(obj.get('/Subtype', '')) in ('/Type1', '/TrueType')
-                    and str(obj.get('/Encoding', '')) == '/WinAnsiEncoding'):
-                return str(name)
-        except Exception:
-            pass
-
-    # Add new standard Type1 font as an indirect object
-    nums = []
-    for k in fonts.keys():
-        try:
-            nums.append(int(str(k).lstrip('/F').lstrip('F')))
-        except Exception:
-            pass
-    next_num  = max(nums, default=0) + 1
-    new_name  = '/F' + str(next_num)
-    font_dict = DictionaryObject({
-        NameObject('/Type'):     NameObject('/Font'),
-        NameObject('/Subtype'):  NameObject('/Type1'),
-        NameObject('/BaseFont'): NameObject('/' + base_font_name),
-        NameObject('/Encoding'): NameObject('/WinAnsiEncoding'),
-    })
-    fonts[NameObject(new_name)] = writer._add_object(font_dict)
-
-    # Build a brand-new DictionaryObject for resources.  In-place mutation of
-    # the object returned by get_object() is not reliable in pypdf 5.x after
-    # writer.append(): the writer may have cloned the reader's object into its
-    # pool but still serialise the original, so mutations are silently lost.
-    # Assigning a fresh dict directly to the page guarantees the change is
-    # written regardless of pypdf's internal object-identity tracking.
-    new_resources = DictionaryObject()
-    for k, v in old_resources.items():
-        new_resources[NameObject(str(k))] = v
-    new_resources[NameObject('/Font')] = fonts
-    page[NameObject('/Resources')] = new_resources
-    return new_name
-
-
-def _ensure_extgstate(writer, page, alpha):
-    """Ensure an ExtGState with the given non-stroke and stroke alpha is in the
-    page /Resources. Returns the resource name (e.g. '/GS1')."""
-    resources = page.get('/Resources')
-    if hasattr(resources, 'get_object'):
-        resources = resources.get_object()
-    if resources is None:
-        resources = DictionaryObject()
-        page[NameObject('/Resources')] = resources
-
-    ext_gs = resources.get('/ExtGState')
-    if hasattr(ext_gs, 'get_object'):
-        ext_gs = ext_gs.get_object()
-    if ext_gs is None:
-        ext_gs = DictionaryObject()
-        resources[NameObject('/ExtGState')] = ext_gs
-
-    # Reuse an existing entry with matching alpha if present
-    for k, v in ext_gs.items():
-        try:
-            gs_obj = v.get_object() if hasattr(v, 'get_object') else v
-            ca = gs_obj.get('/ca')
-            CA = gs_obj.get('/CA')
-            if ca is not None and abs(float(ca) - alpha) < 1e-4 and \
-               CA is not None and abs(float(CA) - alpha) < 1e-4:
-                return str(k)
-        except Exception:
-            pass
-
-    # Pick next /GSn name
-    nums = []
-    for k in ext_gs.keys():
-        try:
-            nums.append(int(str(k).lstrip('/GS').lstrip('GS')))
-        except Exception:
-            pass
-    next_num = max(nums, default=0) + 1
-    new_name = '/GS' + str(next_num)
-
-    from pypdf.generic import FloatObject
-    gs_dict = DictionaryObject({
-        NameObject('/Type'): NameObject('/ExtGState'),
-        NameObject('/ca'):   FloatObject(alpha),
-        NameObject('/CA'):   FloatObject(alpha),
-    })
-    ext_gs[NameObject(new_name)] = writer._add_object(gs_dict)
-    return new_name
-
-
-def _safe_pdf_str(text):
-    """Encode text as a PDF string literal (latin-1 with escape sequences)."""
-    parens = {'(', ')', '\\'}
-    result = []
-    for ch in text:
-        o = ord(ch)
-        if ch in parens:
-            result.append('\\' + ch)
-        elif 32 <= o <= 126:
-            result.append(ch)
-        elif o <= 255:
-            result.append('\\%03o' % o)
-        else:
-            result.append('?')
-    return ''.join(result)
-
-
-def _filter_covered_text_items(text_items, covered_bboxes, merge_regions=None):
-    """Remove text items whose bbox overlaps a covered (whited-out) position.
-    Kept items are either outside all covered bboxes, or match the new_text
-    of a text-content edit at that bbox.
-
-    merge_regions: list of (x1,y1,x2,y2) footprints of row-merges. Re-extracting
-    the scan can re-segment words differently than the ids we deleted, so we drop
-    any OCR text whose centre falls inside a merge footprint (the originals are
-    gone) while keeping the native merged run injected on top (ocr=false)."""
-    merge_regions = merge_regions or []
-    if not covered_bboxes and not merge_regions:
-        return text_items
-
-    THRESH = GHOST_OVERLAP_THRESH
-    kept, removed = [], []
-    # (covered entry, text) -> kept items that passed as "the injection".
-    _inj_groups = {}
-
-    def _centre_in_merge_region(cx, cy):
-        for rx1, ry1, rx2, ry2 in merge_regions:
-            if min(rx1, rx2) <= cx <= max(rx1, rx2) and \
-               min(ry1, ry2) <= cy <= max(ry1, ry2):
-                return True
-        return False
-
-    for item in text_items:
-        ix1 = float(item.get('x',  0))
-        iy1 = float(item.get('y',  0))
-        ix2 = float(item.get('x2', ix1))
-        iy2 = float(item.get('y2', iy1))
-        item_text = item.get('text', '')
-        item_is_ocr = bool(item.get('ocr'))
-
-        # Row-merge footprint takes priority: drop the old OCR words inside it
-        # (whatever the current segmentation), keep the native merged run.
-        if merge_regions and _centre_in_merge_region((ix1 + ix2) / 2, (iy1 + iy2) / 2):
-            if item_is_ocr:
-                removed.append(item_text)
-                logger.debug(f"[FILTER] DROP '{item_text}' (in merge region)")
-                continue
-            kept.append(item)
-            logger.debug(f"[FILTER] KEEP merged run '{item_text}' (in merge region)")
-            continue
-
-        matching = []
-        for b in covered_bboxes:
-            pad = 2.0
-            bx1 = float(b.get('x',  0)) - pad
-            by1 = float(b.get('y',  0)) - pad
-            bx2 = float(b.get('x2', b.get('x', 0))) + pad
-            by2 = float(b.get('y2', b.get('y', 0))) + pad
-            bw  = max(bx2 - bx1, 1.0)
-            bh  = max(by2 - by1, 1.0)
-            olap_x = max(0.0, min(ix2, bx2) - max(ix1, bx1))
-            olap_y = max(0.0, min(iy2, by2) - max(iy1, by1))
-            frac   = (olap_x * olap_y) / (bw * bh)
-            if frac >= THRESH:
-                matching.append((b, frac))
-
-        if not matching:
-            kept.append(item)
-            continue
-
-        is_injection = False
-        _inj_b = None
-        for b, _f in matching:
-            nt = b.get('new_text', '')
-            if nt and (item_text == nt or item_text in nt.split()):
-                is_injection = True
-                _inj_b = b
-                break
-
-        if is_injection:
-            kept.append(item)
-            _inj_groups.setdefault((id(_inj_b), item_text), []).append(item)
-            logger.debug(f"[FILTER] KEEP injection '{item_text}' "
-                         f"fracs={[round(f,3) for _,f in matching]}")
-        else:
-            has_edit = any(b.get('new_text') for b, _ in matching)
-            tag = (f"ghost of pre-edit text "
-                   f"(current={matching[0][0].get('new_text')!r})"
-                   if has_edit else 'covered (moved/deleted)')
-            removed.append(item_text)
-            logger.debug(f"[FILTER] DROP '{item_text}' at "
-                         f"({item.get('x',0):.1f},{item.get('y',0):.1f}) "
-                         f"fracs={[round(f,3) for _,f in matching]} reason={tag}")
-
-    # A RESTYLE keeps the words, so the painted-over original passes the
-    # "matches new_text" test too, and both runs were offered at the same spot:
-    # clicking there could pick the hidden original, whose (old) style the
-    # panel then showed — "I changed the weight and nothing happened" (v3.4).
-    # The replacement is always appended at the END of the content stream, so
-    # it is the later of the two in extraction order: keep only that one.
-    _drop = set()
-    for _grp in _inj_groups.values():
-        if len(_grp) > 1:
-            _drop.update(id(i) for i in _grp[:-1])
-    if _drop:
-        removed += [i.get('text', '') for i in kept if id(i) in _drop]
-        kept = [i for i in kept if id(i) not in _drop]
-
-    logger.debug(f"[FILTER] done: {len(text_items)} → {len(kept)} "
-                 f"(removed {len(removed)}: {removed})")
-    return kept
-
-
-def _tokenize_pdf_stream(data):
-    """Tokenize raw PDF content stream bytes into (start, end, type, value) tuples.
-    Types: 'op', 'num', 'str', 'name', 'arr_open', 'arr_close', 'dict_open', 'dict_close'.
-    Correctly skips string literals and comments so operator tokens are unambiguous.
-    """
-    tokens = []
-    i = 0
-    n = len(data)
-    DELIMITERS = frozenset(b' \t\r\n\x00\x0c()[]<>{}/%')
-
-    while i < n:
-        b = data[i]
-        # Whitespace
-        if b in (0x00, 0x09, 0x0A, 0x0C, 0x0D, 0x20):
-            i += 1
-            continue
-        # Comment
-        if b == 0x25:  # '%'
-            while i < n and data[i] not in (0x0A, 0x0D):
-                i += 1
-            continue
-        # Literal string (...)
-        if b == 0x28:
-            start = i
-            i += 1
-            depth = 1
-            while i < n and depth > 0:
-                ch = data[i]
-                if ch == 0x5C:   # backslash escape
-                    i += 2
-                elif ch == 0x28:
-                    depth += 1; i += 1
-                elif ch == 0x29:
-                    depth -= 1; i += 1
-                else:
-                    i += 1
-            tokens.append((start, i, 'str', bytes(data[start:i])))
-            continue
-        # Dictionary << or hex string <...>
-        if b == 0x3C:
-            if i + 1 < n and data[i + 1] == 0x3C:
-                tokens.append((i, i + 2, 'dict_open', b'<<'))
-                i += 2
-            else:
-                start = i
-                i += 1
-                while i < n and data[i] != 0x3E:
-                    i += 1
-                i += 1
-                tokens.append((start, i, 'str', bytes(data[start:i])))
-            continue
-        # >> or stray >
-        if b == 0x3E:
-            if i + 1 < n and data[i + 1] == 0x3E:
-                tokens.append((i, i + 2, 'dict_close', b'>>'))
-                i += 2
-            else:
-                i += 1
-            continue
-        # Array brackets
-        if b == 0x5B:
-            tokens.append((i, i + 1, 'arr_open', b'['))
-            i += 1; continue
-        if b == 0x5D:
-            tokens.append((i, i + 1, 'arr_close', b']'))
-            i += 1; continue
-        # Name
-        if b == 0x2F:
-            start = i
-            i += 1
-            while i < n and data[i] not in DELIMITERS:
-                i += 1
-            tokens.append((start, i, 'name', bytes(data[start:i])))
-            continue
-        # Number or operator
-        start = i
-        while i < n and data[i] not in DELIMITERS:
-            i += 1
-        tok = bytes(data[start:i])
-        if tok:
-            try:
-                float(tok)
-                tokens.append((start, i, 'num', tok))
-            except ValueError:
-                tokens.append((start, i, 'op', tok))
-
-    return tokens
-
-
-def _scrub_injections_at_positions(stream_bytes, target_xys, tolerance=3.0):
-    """Remove emit_text BT..ET blocks (tagged '% pw_inj') whose Tm x,y position
-    matches any of the given target coordinates within tolerance.
-
-    Works cross-session: every block written by emit_text carries a '% pw_inj'
-    marker in the stream itself, so we can find and remove old injections even
-    when covered_text_bboxes is empty (new server session).
-
-    target_xys  : list of (x, y) floats — the emission positions of words
-                  that are about to be re-injected this pass.
-    tolerance   : max distance in PDF points for a position to be considered
-                  a match (default 3.0 — word bboxes are typically 5+ pt apart).
-    """
-    if not target_xys or not stream_bytes:
-        return stream_bytes
-
-    marker_pat = re.compile(rb'% pw_inj [0-9a-f]{8}')
-    # Matches our '%.6f %.6f %.6f %.6f %.3f %.3f Tm' format
-    tm_pat = re.compile(
-        rb'[-+]?\d+\.\d+\s+[-+]?\d+\.\d+\s+[-+]?\d+\.\d+\s+[-+]?\d+\.\d+\s+'
-        rb'([-+]?\d+\.?\d*)\s+([-+]?\d+\.?\d*)\s+Tm'
-    )
-
-    matches = list(marker_pat.finditer(stream_bytes))
-    removed = 0
-    # Process in reverse so removals don't shift earlier offsets
-    for m in reversed(matches):
-        marker_start = m.start()
-        et_pos = stream_bytes.find(b'ET', marker_start)
-        if et_pos == -1:
-            continue
-        block = stream_bytes[marker_start:et_pos + 2]
-        tm_m = tm_pat.search(block)
-        if not tm_m:
-            continue
-        try:
-            inj_x = float(tm_m.group(1))
-            inj_y = float(tm_m.group(2))
-        except (ValueError, IndexError):
-            continue
-        for tx, ty in target_xys:
-            if abs(inj_x - tx) <= tolerance and abs(inj_y - ty) <= tolerance:
-                et_end = et_pos + 2
-                while et_end < len(stream_bytes) and stream_bytes[et_end:et_end+1] in (b'\n', b'\r', b' '):
-                    et_end += 1
-                logger.debug(f"[SCRUB-POS] removed old injection ({inj_x:.3f},{inj_y:.3f}) "
-                             f"→ target ({tx:.3f},{ty:.3f})")
-                stream_bytes = stream_bytes[:marker_start] + stream_bytes[et_end:]
-                removed += 1
-                break
-    if removed:
-        logger.debug(f"[SCRUB-POS] total old injections removed: {removed}")
-    return stream_bytes
-
-
-def _scrub_text_under_redactions(stream_bytes, redact_rects, ctm=None):
-    """Surgically remove text-show operators (Tj/TJ/'/\") whose cursor position
-    falls within a redaction rectangle, leaving the rest of each BT..ET block intact.
-
-    redact_rects : list of (x1, y1, x2, y2) in raw PDF page space (y-up).
-    ctm          : (a,b,c,d,e,f) matrix active at stream start, or None for identity.
-                   Applied to text-matrix positions to convert them to page space.
-
-    Per-operator removal: only the matching text-show op and its preceding operand
-    tokens are skipped.  Unaffected runs in the same BT..ET block are preserved,
-    which avoids stripping whole paragraphs or pages when the PDF generator places
-    many text runs inside a single BT..ET block (e.g. LaTeX, InDesign).
-    """
-    if not redact_rects or not stream_bytes:
-        return stream_bytes
-
-    pad = 4.0  # tolerance in points
-
-    def page_pos(x, y):
-        if ctm is None:
-            return x, y
-        a, b, c, d, e, f = ctm
-        return a * x + c * y + e, b * x + d * y + f
-
-    def in_redact(x, y):
-        px, py = page_pos(x, y)
-        for rx1, ry1, rx2, ry2 in redact_rects:
-            if rx1 - pad <= px <= rx2 + pad and ry1 - pad <= py <= ry2 + pad:
-                return True
-        return False
-
-    data = bytearray(stream_bytes)
-    tokens = _tokenize_pdf_stream(data)
-
-    output_parts = []
-    prev_end = 0
-    j = 0
-    total = len(tokens)
-
-    while j < total:
-        tok_start, tok_end, tok_type, tok_val = tokens[j]
-
-        if tok_type == 'op' and tok_val == b'BT':
-            # Flush content before this BT block
-            output_parts.append(bytes(data[prev_end:tok_start]))
-
-            bt_start = tok_start
-            j += 1
-
-            cur_x = cur_y = 0.0
-            line_x = line_y = 0.0
-            text_leading = 0.0
-            num_stack = []
-            et_end = tok_end  # fallback if no ET found
-
-            # skip_ranges: list of (byte_start, byte_end) to omit from the block.
-            # Each entry covers a redacted text-show operator and its operand(s).
-            # pending_start tracks where the current operand sequence begins (in bytes)
-            # — reset to the end of every operator so it always points to the first
-            # byte of the operands for the *next* upcoming operator.
-            skip_ranges = []
-            pending_start = tok_end  # operands for first inner op start after BT
-
-            while j < total:
-                ts, te, tt, tv = tokens[j]
-
-                if tt == 'op' and tv == b'ET':
-                    et_end = te
-                    j += 1
-                    break
-
-                if tt == 'op':
-                    op = tv
-                    if op in (b'Tj', b'TJ', b"'", b'"'):
-                        if in_redact(cur_x, cur_y):
-                            # Mark the operand(s) + operator as a skip range
-                            skip_ranges.append((pending_start, te))
-                            logger.debug(f"[REDACT SCRUB] Removed {tv.decode()} at "
-                                         f"stream ({cur_x:.1f},{cur_y:.1f})")
-                        # ' and " also advance the text line
-                        if op in (b"'", b'"'):
-                            line_y -= text_leading
-                            cur_x, cur_y = line_x, line_y
-                    elif op == b'Tm' and len(num_stack) >= 6:
-                        cur_x = num_stack[-2]
-                        cur_y = num_stack[-1]
-                        line_x, line_y = cur_x, cur_y
-                    elif op in (b'Td', b'TD') and len(num_stack) >= 2:
-                        line_x += num_stack[-2]
-                        line_y += num_stack[-1]
-                        cur_x, cur_y = line_x, line_y
-                    elif op == b'TL' and len(num_stack) >= 1:
-                        text_leading = num_stack[-1]
-                    elif op == b'T*':
-                        line_y -= text_leading
-                        cur_x, cur_y = line_x, line_y
-
-                    num_stack = []
-                    pending_start = te  # next operator's operands start here
-                else:
-                    # Operand token — update num_stack for position tracking
-                    if tt == 'num':
-                        try:
-                            num_stack.append(float(tv))
-                        except ValueError:
-                            num_stack = []
-                    else:
-                        num_stack = []
-
-                j += 1
-
-            # Emit the block, skipping the collected redaction ranges
-            pos = bt_start
-            for skip_s, skip_e in skip_ranges:
-                output_parts.append(bytes(data[pos:skip_s]))
-                pos = skip_e
-            output_parts.append(bytes(data[pos:et_end]))
-
-            prev_end = et_end
-            continue
-
-        j += 1
-
-    output_parts.append(bytes(data[prev_end:]))
-    result = b''.join(output_parts)
-    logger.debug(f"[REDACT SCRUB] stream {len(stream_bytes)} → {len(result)} bytes "
-                 f"({len(stream_bytes)-len(result)} removed)")
-    return result
-
-
-def _burn_redactions_into_images(pdf_bytes, redact_rects):
-    """Destroy image pixels that fall under a redaction rectangle.
-
-    Complements _scrub_text_under_redactions (which removes native *vector*
-    text): here we paint solid black over the region of every image XObject that
-    lies beneath a redaction box, so a scanned page or an embedded photo cannot
-    be recovered by simply deleting the black cover rectangle drawn on top of it.
-    Without this, redaction over image content is purely cosmetic — the sensitive
-    pixels remain in the file — which breaks the tool's "permanently baked in"
-    promise for the common scanned-document case.
-
-    redact_rects : list of (x1, y1, x2, y2) in raw content-stream (MediaBox)
-                   space, y-up — the same space extract_pdf_images resolves image
-                   placements in, so placement CTMs and redaction rects compare
-                   directly.
-
-    Returns modified PDF bytes (or the original when nothing intersects / on a
-    fatal error).  Fails SAFE: an intersecting image that cannot be decoded to
-    paint precisely is blacked out in full rather than left recoverable.
-
-    Known limitation: text painted via a Form XObject (rather than the page
-    content stream) is scrubbed by _scrub_text_under_redactions only if it lives
-    in the page stream; text inside nested XObjects is not reached.  Image content
-    — the primary leak for scanned pages — is handled here regardless of nesting
-    depth of the *image*, because we resolve placements from the page stream CTM.
-    """
-    if not redact_rects or not pdf_bytes:
-        return pdf_bytes
-    try:
-        import pikepdf
-        import zlib
-        from PIL import ImageDraw as _PDraw
-    except Exception as exc:
-        logger.error(f"[REDACT] imaging libs unavailable, cannot burn images: {exc}")
-        return pdf_bytes
-
-    def _mat_mul(A, B):
-        a1, b1, c1, d1, e1, f1 = A
-        a2, b2, c2, d2, e2, f2 = B
-        return (a1 * a2 + b1 * c2, a1 * b2 + b1 * d2,
-                c1 * a2 + d1 * c2, c1 * b2 + d1 * d2,
-                e1 * a2 + f1 * c2 + e2, e1 * b2 + f1 * d2 + f2)
-
-    with _NATIVE_LOCK:
-        try:
-            pdf = pikepdf.open(io.BytesIO(pdf_bytes))
-        except Exception as exc:
-            logger.error(f"[REDACT] could not open PDF to burn images: {exc}")
-            return pdf_bytes
-        try:
-            page = pdf.pages[0]
-            res = page.get('/Resources')
-            xobjs = res.get('/XObject') if res is not None else None
-            if not xobjs:
-                return pdf_bytes
-
-            # Concatenate the decoded page content stream operators.
-            contents = page.get('/Contents')
-            if isinstance(contents, pikepdf.Array):
-                raw = b'\n'.join(bytes(s.read_bytes()) for s in contents
-                                 if isinstance(s, pikepdf.Stream))
-            elif isinstance(contents, pikepdf.Stream):
-                raw = bytes(contents.read_bytes())
-            else:
-                return pdf_bytes
-
-            # Walk operators tracking the CTM stack; record each image Do
-            # placement (an XObject may be placed more than once).
-            ctm = (1, 0, 0, 1, 0, 0)
-            q_stack = []
-            buf = []
-            placements = {}   # xobj_name -> [ctm, ...]
-            for tok in raw.split():
-                if tok == b'q':
-                    q_stack.append(ctm); buf = []
-                elif tok == b'Q':
-                    if q_stack:
-                        ctm = q_stack.pop()
-                    buf = []
-                elif tok == b'cm' and len(buf) >= 6:
-                    try:
-                        ctm = _mat_mul(ctm, tuple(float(buf[-6 + j]) for j in range(6)))
-                    except Exception:
-                        pass
-                    buf = []
-                elif tok == b'Do' and buf:
-                    name = buf[-1].decode('latin-1', 'replace').lstrip('/')
-                    placements.setdefault(name, []).append(ctm)
-                    buf = []
-                else:
-                    buf.append(tok)
-
-            changed = False
-            for name, ctms in placements.items():
-                try:
-                    obj = xobjs.get('/' + name)
-                except Exception:
-                    obj = None
-                if not isinstance(obj, pikepdf.Stream):
-                    continue
-                if str(obj.get('/Subtype', '')) != '/Image':
-                    continue
-                W = int(obj.get('/Width', 0) or 0)
-                H = int(obj.get('/Height', 0) or 0)
-                if W <= 0 or H <= 0:
-                    continue
-
-                # Collect the pixel boxes (per placement × redaction rect) to
-                # black out.  Redaction rect corners are mapped through the
-                # inverse placement CTM into image unit space, then to pixels
-                # (image row 0 = top, i.e. v = 1).
-                boxes = []
-                for M in ctms:
-                    a, b, c, d, e, f = M
-                    det = a * d - b * c
-                    if abs(det) < 1e-9:
-                        continue
-                    pbx = [a * u + c * v + e for u, v in ((0, 0), (1, 0), (1, 1), (0, 1))]
-                    pby = [b * u + d * v + f for u, v in ((0, 0), (1, 0), (1, 1), (0, 1))]
-                    p_x1, p_x2 = min(pbx), max(pbx)
-                    p_y1, p_y2 = min(pby), max(pby)
-                    for (rx1, ry1, rx2, ry2) in redact_rects:
-                        if rx2 <= p_x1 or rx1 >= p_x2 or ry2 <= p_y1 or ry1 >= p_y2:
-                            continue   # no overlap with this placement
-                        us, vs = [], []
-                        for (px, py) in ((rx1, ry1), (rx2, ry1), (rx2, ry2), (rx1, ry2)):
-                            us.append(( d * (px - e) - c * (py - f)) / det)
-                            vs.append((-b * (px - e) + a * (py - f)) / det)
-                        umin, umax = max(0.0, min(us)), min(1.0, max(us))
-                        vmin, vmax = max(0.0, min(vs)), min(1.0, max(vs))
-                        if umax <= umin or vmax <= vmin:
-                            continue
-                        col1 = max(0, min(W, int(umin * W)))
-                        col2 = max(0, min(W, int(round(umax * W))))
-                        row1 = max(0, min(H, int((1.0 - vmax) * H)))
-                        row2 = max(0, min(H, int(round((1.0 - vmin) * H))))
-                        if col2 > col1 and row2 > row1:
-                            boxes.append((col1, row1, col2, row2))
-
-                if not boxes:
-                    continue
-
-                try:
-                    pil = pikepdf.PdfImage(obj).as_pil_image()
-                    if pil.mode == 'L':
-                        pil, ncomp, new_cs = pil.convert('L'), 1, '/DeviceGray'
-                        fill = 0
-                    else:
-                        pil, ncomp, new_cs = pil.convert('RGB'), 3, '/DeviceRGB'
-                        fill = (0, 0, 0)
-                    draw = _PDraw.Draw(pil)
-                    for (c1, r1, c2, r2) in boxes:
-                        draw.rectangle([c1, r1, c2 - 1, r2 - 1], fill=fill)
-                    obj.write(zlib.compress(pil.tobytes(), 6),
-                              filter=pikepdf.Name('/FlateDecode'))
-                    obj.ColorSpace = pikepdf.Name(new_cs)
-                    obj.BitsPerComponent = 8
-                    obj.Width, obj.Height = pil.size
-                    for k in ('/Decode', '/DecodeParms', '/SMask', '/Mask'):
-                        if k in obj:
-                            del obj[k]
-                    changed = True
-                except Exception as dec_exc:
-                    # Undecodable (exotic filter/colourspace).  We cannot paint a
-                    # precise box, so black the whole image out — over-redaction,
-                    # but never a recoverable leak.
-                    logger.warning(f"[REDACT] image '{name}' undecodable ({dec_exc}); "
-                                   f"blacking out the entire image to prevent a leak")
-                    try:
-                        cs = obj.get('/ColorSpace')
-                        ncomp = 3 if (cs is not None and 'RGB' in str(cs)) else 1
-                        obj.write(zlib.compress(b'\x00' * (W * H * ncomp), 6),
-                                  filter=pikepdf.Name('/FlateDecode'))
-                        obj.ColorSpace = pikepdf.Name('/DeviceRGB' if ncomp == 3 else '/DeviceGray')
-                        obj.BitsPerComponent = 8
-                        for k in ('/Decode', '/DecodeParms', '/SMask', '/Mask'):
-                            if k in obj:
-                                del obj[k]
-                        changed = True
-                    except Exception as blk_exc:
-                        logger.error(f"[REDACT] could not black out '{name}': {blk_exc}")
-
-            if not changed:
-                return pdf_bytes
-            out = io.BytesIO()
-            pdf.save(out)
-            logger.info(f"[REDACT] burned redactions into image content "
-                        f"({len(placements)} placement group(s))")
-            return out.getvalue()
-        finally:
-            pdf.close()
 
 
 def apply_edits(pdf_bytes, edits, page_w, page_h, img_counter=0, covered_text_bboxes=None):
@@ -4102,7 +2786,7 @@ def register_editor_routes(app, sessions, inject_token=None):
                 _pid = (request.get_json(silent=True) or {}).get('progress_id', '')
             except Exception:
                 pass
-            _pdf_core.set_progress(_pid, 0, 0, 'Loading the OCR engine…')
+            _pdf_core.set_progress(_pid, 0, 0, 'progress.ocr_engine')
             _t = _time.perf_counter()
             _heavy_init()
             logger.info('[HEAVY_WAIT] %s waited %.2fs for the OCR/pdfium load',
@@ -4110,7 +2794,9 @@ def register_editor_routes(app, sessions, inject_token=None):
 
     @app.route('/api/header_footer', methods=['POST'])
     def header_footer_apply():
-        """Stamp header/footer text onto every page in the session."""
+        """Stamp header/footer text onto every page in the session, as one undo
+        step.  Text is placed on the page AS DISPLAYED: inside the CropBox and
+        upright whatever /Rotate says."""
         data       = request.json
         session_id = data.get('session_id')
         session    = sessions.get(session_id)
@@ -4145,11 +2831,29 @@ def register_editor_routes(app, sessions, inject_token=None):
             """Escape a string for PDF literal string syntax."""
             return s.replace('\\','\\\\').replace('(','\\(').replace(')','\\)')
 
-        def _hf_stream(pw, ph, llx, lly, page_num, total_pages, filename):
+        def _displayed_frame(pg):
+            """(width, height, cm operands) of the page as displayed; the matrix
+            maps that upright frame, origin bottom-left, to page user space."""
+            mb, cb = pg.mediabox, pg.cropbox
+            x0, y0 = max(float(mb.left), float(cb.left)), max(float(mb.bottom), float(cb.bottom))
+            x1, y1 = min(float(mb.right), float(cb.right)), min(float(mb.top), float(cb.top))
+            if x1 <= x0 or y1 <= y0:            # a crop outside the page: ignore it
+                x0, y0, x1, y1 = (float(mb.left), float(mb.bottom),
+                                  float(mb.right), float(mb.top))
+            w, h = x1 - x0, y1 - y0
+            return {
+                90:  (h, w, (0, 1, -1, 0, x1, y0)),
+                180: (w, h, (-1, 0, 0, -1, x1, y1)),
+                270: (h, w, (0, -1, 1, 0, x0, y1)),
+            }.get(_pdf_core._page_rotate(pg), (w, h, (1, 0, 0, 1, x0, y0)))
+
+        def _hf_stream(font_key, pw, ph, cm, page_num, total_pages, filename):
             """Build a content stream snippet that draws header/footer."""
             lines = [
+                'q',
+                ' '.join(f'{v:g}' if abs(v) <= 1 else f'{v:.3f}' for v in cm) + ' cm',
                 'BT',
-                f'/{font} {size} Tf',
+                f'{font_key} {size} Tf',
                 f'{cr:.4f} {cg:.4f} {cb:.4f} rg'
             ]
 
@@ -4173,34 +2877,34 @@ def register_editor_routes(app, sessions, inject_token=None):
                     return len(text) * size * 0.45
 
             # Each item uses Tm (absolute text matrix) so positions are always
-            # relative to the page coordinate origin (llx, lly), unaffected by
-            # any preceding Td or text-matrix state.
+            # relative to the displayed page's corner, unaffected by any
+            # preceding Td or text-matrix state.
             def _draw_row_abs(positions, y):
                 left   = _resolve(positions.get('left',   ''), page_num, total_pages, filename)
                 centre = _resolve(positions.get('centre', ''), page_num, total_pages, filename)
                 right  = _resolve(positions.get('right',  ''), page_num, total_pages, filename)
                 row = []
                 if left.strip():
-                    lx = llx + margin
+                    lx = margin
                     row.append(f'1 0 0 1 {lx:.1f} {y:.1f} Tm ({_pdf_str(left)}) Tj')
                 if centre.strip():
                     cw = _text_width_pts(centre)
-                    cx = llx + max(0.0, (pw - cw) / 2.0)
+                    cx = max(0.0, (pw - cw) / 2.0)
                     row.append(f'1 0 0 1 {cx:.1f} {y:.1f} Tm ({_pdf_str(centre)}) Tj')
                 if right.strip():
                     rw = _text_width_pts(right)
-                    rx = llx + max(0.0, pw - margin - rw)
+                    rx = max(0.0, pw - margin - rw)
                     row.append(f'1 0 0 1 {rx:.1f} {y:.1f} Tm ({_pdf_str(right)}) Tj')
                 return row
 
-            # y coordinates are absolute in page space: origin at (llx, lly).
-            h_y = lly + ph - margin - size
-            f_y = lly + margin
+            h_y = ph - margin - size
+            f_y = margin
 
             lines += _draw_row_abs(hdr, h_y)
             lines += _draw_row_abs(ftr, f_y)
-            lines.append('ET')
-            return '\n'.join(lines).encode('latin-1', errors='replace')
+            lines += ['ET', 'Q']
+            # cp1252 is what /WinAnsiEncoding (set on the font below) reads.
+            return '\n'.join(lines).encode('cp1252', errors='replace')
 
         def _inject_hf(pdf_bytes, page_num, total_pages, filename):
             """Stamp header/footer onto the first page of a single-page PDF."""
@@ -4209,15 +2913,11 @@ def register_editor_routes(app, sessions, inject_token=None):
             writer.add_page(reader.pages[0])
 
             pg = writer.pages[0]
-            pw  = float(pg.mediabox.width)
-            ph  = float(pg.mediabox.height)
-            try:
-                llx = float(pg.mediabox.lower_left[0])
-                lly = float(pg.mediabox.lower_left[1])
-            except Exception:
-                llx, lly = 0.0, 0.0
-
-            snippet = _hf_stream(pw, ph, llx, lly, page_num, total_pages, filename)
+            pw, ph, cm = _displayed_frame(pg)
+            # Our own resource name: a page may already have a /Helvetica that is
+            # a subset or uses another encoding.
+            font_key = pypdf.generic.NameObject('/PWHF-' + font)
+            snippet  = _hf_stream(font_key, pw, ph, cm, page_num, total_pages, filename)
 
             # Ensure font resource exists on the page
             res = pg.get('/Resources')
@@ -4231,8 +2931,10 @@ def register_editor_routes(app, sessions, inject_token=None):
                 pypdf.generic.NameObject('/Type'):     pypdf.generic.NameObject('/Font'),
                 pypdf.generic.NameObject('/Subtype'):  pypdf.generic.NameObject('/Type1'),
                 pypdf.generic.NameObject('/BaseFont'): pypdf.generic.NameObject(f'/{font}'),
+                # Without this, viewers read the bytes in the font's own built-in
+                # encoding, and every accented letter comes out as another glyph.
+                pypdf.generic.NameObject('/Encoding'): pypdf.generic.NameObject('/WinAnsiEncoding'),
             })
-            font_key = pypdf.generic.NameObject(f'/{font}')
             font_res = res.get('/Font')
             if font_res is None:
                 res[pypdf.generic.NameObject('/Font')] = pypdf.generic.DictionaryObject(
@@ -4253,63 +2955,54 @@ def register_editor_routes(app, sessions, inject_token=None):
                 pg[pypdf.generic.NameObject('/Contents')] = hf_ref
             else:
                 # Wrap existing content in q/Q so any CTM transforms the page
-                # applied are fully restored before our HF stream runs.
-                # This guarantees our absolute Tm coordinates land in the true
-                # page coordinate space, regardless of what the page content did.
+                # applied are fully restored before our HF stream runs.  The
+                # original streams are referenced, never decoded: a stream we
+                # could not decode used to be replaced with nothing, wiping the
+                # page.
+                def _stream(data):
+                    stm = pypdf.generic.DecodedStreamObject()
+                    stm.set_data(data)
+                    return writer._add_object(stm)
+
                 ec = existing.get_object()
-                if isinstance(ec, pypdf.generic.ArrayObject):
-                    raw_parts = []
-                    for item in ec:
-                        try:
-                            raw_parts.append(item.get_object().get_data())
-                        except Exception:
-                            pass
-                    existing_data = b'\n'.join(raw_parts)
-                else:
-                    try:
-                        existing_data = ec.get_data()
-                    except Exception:
-                        existing_data = b''
-
-                wrapped_stm = pypdf.generic.DecodedStreamObject()
-                wrapped_stm.set_data(b'q\n' + existing_data + b'\nQ')
-                wrapped_ref = writer._add_object(wrapped_stm)
-
+                parts = (list.__iter__(ec) if isinstance(ec, pypdf.generic.ArrayObject)
+                         else [pg.raw_get('/Contents')])
                 pg[pypdf.generic.NameObject('/Contents')] = pypdf.generic.ArrayObject(
-                    [wrapped_ref, hf_ref]
-                )
+                    [_stream(b'q\n'), *parts, _stream(b'\nQ\n'), hf_ref])
 
             out = io.BytesIO()
             writer.write(out)
             return out.getvalue()
 
-        updated = []
-        for idx, page_rec in enumerate(session.get('pages', [])):
-            pdf_bytes = page_rec.get('pdf_bytes', b'')
-            if not pdf_bytes:
-                continue
-            fname = filenames[idx] if idx < len(filenames) else (page_rec.get('filename') or '')
-            try:
-                new_pdf = _inject_hf(pdf_bytes, idx + 1, total, fname)
+        # Lazy: viewer.py imports from this module.
+        from pdf.undo_history import _annot_counts, _annot_push_undo_group
+        from pdf.page_render import _render_thumb_b64
+        updated, failed = [], 0
+        with _pdf_core.get_session_lock(session):
+            # Build every page first, so the undo step holds exactly the pages
+            # that change and is pushed before any of them does.
+            stamped = []
+            for idx, page_rec in enumerate(session.get('pages', [])):
+                pdf_bytes = page_rec.get('pdf_bytes', b'')
+                if not pdf_bytes:
+                    continue
+                fname = filenames[idx] if idx < len(filenames) else (page_rec.get('filename') or '')
+                try:
+                    stamped.append((page_rec, _inject_hf(pdf_bytes, idx + 1, total, fname)))
+                except Exception:
+                    failed += 1
+                    logger.exception(f'[header_footer] page {page_rec.get("id")} failed')
+            _annot_push_undo_group(session, [rec for rec, _new in stamped])
+            for page_rec, new_pdf in stamped:
                 page_rec['pdf_bytes'] = new_pdf
                 _recovery.mark_dirty(session, page_rec['id'])
-                with _NATIVE_LOCK:
-                    _doc = pdfium.PdfDocument(new_pdf)
-                    try:
-                        _sc     = 200 / _doc[0].get_width()
-                        _bmp    = _doc[0].render(scale=_sc)
-                        _hf_img = _bmp.to_pil()
-                    finally:
-                        _doc.close()
-                _tb = io.BytesIO()
-                _hf_img.save(_tb, format='PNG')
-                _tb.seek(0)
-                page_rec['thumbnail'] = base64.b64encode(_tb.read()).decode('utf-8')
-                updated.append({'id': page_rec['id'], 'thumbnail': page_rec['thumbnail']})
-            except Exception as exc:
-                import traceback; traceback.print_exc()
-                logger.warning(f'[header_footer] page {page_rec.get("id")} failed: {exc}')
+                thumb = _render_thumb_b64(new_pdf)
+                if thumb:
+                    page_rec['thumbnail'] = thumb
+                updated.append({'id': page_rec['id'], 'thumbnail': page_rec.get('thumbnail')})
+            u, r = _annot_counts(session)
 
-        return jsonify({'success': True, 'updated': updated})
+        return jsonify({'success': True, 'updated': updated, 'failed': failed,
+                        'undo_count': u, 'redo_count': r})
 
     # ── Form field routes ────────────────────────────────────────────────────────

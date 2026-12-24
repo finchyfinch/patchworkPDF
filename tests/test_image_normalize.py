@@ -19,7 +19,7 @@ import _bootstrap  # noqa: F401  (path setup)
 
 import pikepdf
 
-from routes.viewer import _indexed_base_ncomp, _normalize_page_for_pdfium
+from pdf.page_render import _indexed_base_ncomp, _normalize_page_for_pdfium
 
 WIDTH, HEIGHT = 4, 2
 

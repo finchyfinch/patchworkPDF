@@ -6,7 +6,7 @@ not agree on where a page's origin is:
   * the editor's c2pdf() adds the page's CropBox offset (editor.js:200), using
     page_left / page_top that editor_open reads from CropBox.left / CropBox.top,
     so it produces ABSOLUTE PDF user-space coordinates;
-  * the viewer has no CropBox term at all (viewer-panel.js:4208) — its pageW /
+  * the viewer has no CropBox term at all (viewer-*.js:4208) — its pageW /
     pageH come from pdfium, which reports the CropBox, so it produces
     CROPBOX-RELATIVE coordinates.
 
@@ -43,8 +43,9 @@ import pypdf
 import pypdfium2 as pdfium
 
 import entry
-from routes.editor import apply_edits, _editor_display_orientation
-from routes.viewer import _render_page
+from routes.editor import apply_edits
+from pdf.edit_items import _editor_display_orientation
+from pdf.page_render import _render_page
 
 
 # ── geometry under test ──────────────────────────────────────────────────────

@@ -25,8 +25,7 @@ import _bootstrap  # noqa: F401  (path setup)
 import pytest
 
 from platform_io import font_assets as _fa
-from routes.editor import (_fit_to_available, _same_line_neighbour_x,
-                           _FIT_MIN_TZ, _FIT_MIN_SCALE)
+from pdf.edit_fonts import (_fit_to_available, _same_line_neighbour_x, _FIT_MIN_TZ, _FIT_MIN_SCALE)
 
 
 def _run(id_, x, x2, y=100.0, y2=110.0, **kw):

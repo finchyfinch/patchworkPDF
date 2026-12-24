@@ -24,7 +24,8 @@ import pypdf
 import pytest
 
 import entry
-from routes import viewer as V
+from pdf import annot_appearance  # noqa: E402
+from pdf import annot_read  # noqa: E402
 
 
 def _page_bytes(width=612, height=792, rotate=0, crop=None):
@@ -114,7 +115,7 @@ def _ink(img, H, scale, x1, y1, x2, y2):
 
 # ── written as the standard annotation ──────────────────────────────────────
 
-@pytest.mark.parametrize('kind', V._TEXT_MARKUP)
+@pytest.mark.parametrize('kind', annot_appearance._TEXT_MARKUP)
 def test_each_kind_is_written_with_one_quad_per_line(client, sid, kind):
     _mark(client, sid, kind)
     (a,) = _annots(sid)
@@ -124,7 +125,7 @@ def test_each_kind_is_written_with_one_quad_per_line(client, sid, kind):
     # TL, TR, BL, BR of the first line
     assert qp[:8] == [72, 714, 300, 714, 72, 700, 300, 700]
     assert a['/PWKind'] == '/TextMarkup'
-    assert [float(c) for c in a['/C']] == V._TEXT_MARKUP_DEFAULT_RGB[kind]
+    assert [float(c) for c in a['/C']] == annot_appearance._TEXT_MARKUP_DEFAULT_RGB[kind]
     assert a['/Contents'] == 'the marked words'
     assert a['/T'] == 'GF'
     assert '/AP' in a
@@ -171,7 +172,7 @@ def test_rotated_page_round_trips_and_underlines_under_the_words(client):
     try:
         line = [100, 500, 400, 514]
         _mark(client, s, 'Underline', quads=[line])
-        (info,) = V._get_editable_annotations(_bytes(s))
+        (info,) = annot_read._get_editable_annotations(_bytes(s))
         assert info['tool'] == 'textmarkup'
         assert [round(v, 3) for v in info['quads'][0]] == line, 'display frame in = out'
         img, H = _render(_bytes(s))
@@ -187,7 +188,7 @@ def test_cropped_page_round_trips(client):
     try:
         line = [20, 300, 200, 312]
         _mark(client, s, 'Highlight', quads=[line])
-        (info,) = V._get_editable_annotations(_bytes(s))
+        (info,) = annot_read._get_editable_annotations(_bytes(s))
         assert [round(v, 3) for v in info['quads'][0]] == line
         img, H = _render(_bytes(s))
         assert _ink(img, H, 2, 25, 302, 195, 310) > 0.9
@@ -202,7 +203,7 @@ def test_viewer_selects_text_markup_but_still_lifts_a_box_highlight(client, sid)
     _post(client, '/api/viewer/add_annotation',
           {'session_id': sid, 'page_id': 'pg1', 'subtype': 'Highlight',
            'rect': [50, 400, 250, 415]})
-    tm, box = V._get_editable_annotations(_bytes(sid))
+    tm, box = annot_read._get_editable_annotations(_bytes(sid))
     assert tm['tool'] == 'textmarkup' and tm['markup_kind'] == 'Highlight'
     assert len(tm['quads']) == 2
     assert box['tool'] == 'highlight', 'the box tool is unchanged'
@@ -234,7 +235,7 @@ def test_change_of_kind_takes_that_kinds_colour(client, sid):
     _restyle(client, sid, kind='StrikeOut')
     (a,) = _annots(sid)
     assert a['/Subtype'] == '/StrikeOut'
-    assert [float(c) for c in a['/C']] == V._TEXT_MARKUP_DEFAULT_RGB['StrikeOut']
+    assert [float(c) for c in a['/C']] == annot_appearance._TEXT_MARKUP_DEFAULT_RGB['StrikeOut']
     assert len([float(v) for v in a['/QuadPoints']]) == 16, 'quads kept'
 
 

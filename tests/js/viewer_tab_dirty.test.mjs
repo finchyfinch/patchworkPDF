@@ -13,7 +13,7 @@
  *     — never the document about unsaved changes.
  *
  * So the flag is parked per tab (_saveActiveTabMeta / _restoreTabDirty) and
- * _closeTab confirms.  These drive the real viewer-panel.js over the headless
+ * _closeTab confirms.  These drive the real viewer-*.js over the headless
  * DOM, with the harness modelling shared.js's flag and dirty-check registry.
  *
  * Run: node tests/js/viewer_tab_dirty.test.mjs

@@ -23,7 +23,7 @@ import _bootstrap  # noqa: F401  (path setup)
 import pytest
 
 import entry
-from routes import viewer as V
+from pdf import annot_read  # noqa: E402
 
 
 def _blank_page():
@@ -71,7 +71,7 @@ def _thread(client, sid, **body):
 
 
 def _listed(sid):
-    return V._get_annotations(entry.sessions[sid]['pages'][0]['pdf_bytes'])
+    return annot_read._get_annotations(entry.sessions[sid]['pages'][0]['pdf_bytes'])
 
 
 def _raw_annots(sid):
@@ -96,12 +96,12 @@ def test_everything_added_is_stamped_with_author_and_dates(client, session):
 
 
 def test_pdf_dates_round_trip_and_bad_ones_are_none():
-    assert V._iso_from_pdf_date("D:20260927105200+01'00'") == '2026-09-27T10:52:00+01:00'
-    assert V._iso_from_pdf_date('D:20260927105200Z') == '2026-09-27T10:52:00+00:00'
-    assert V._iso_from_pdf_date('D:2026') == '2026-01-01T00:00:00'
-    assert V._iso_from_pdf_date('not a date') is None
-    now = V._pdf_date_now()
-    assert V._pdf_date_from_iso(V._iso_from_pdf_date(now)) == now
+    assert annot_read._iso_from_pdf_date("D:20260927105200+01'00'") == '2026-09-27T10:52:00+01:00'
+    assert annot_read._iso_from_pdf_date('D:20260927105200Z') == '2026-09-27T10:52:00+00:00'
+    assert annot_read._iso_from_pdf_date('D:2026') == '2026-01-01T00:00:00'
+    assert annot_read._iso_from_pdf_date('not a date') is None
+    now = annot_read._pdf_date_now()
+    assert annot_read._pdf_date_from_iso(annot_read._iso_from_pdf_date(now)) == now
 
 
 # ── replies ─────────────────────────────────────────────────────────────────
@@ -223,7 +223,7 @@ def test_lifting_a_shape_and_putting_it_back_keeps_its_thread(client, session):
     _threaded_square(client, session)
     before = _listed(session)[0]
     pdf = entry.sessions[session]['pages'][0]['pdf_bytes']
-    info = [i for i in V._get_editable_annotations(pdf) if i['tool'] == 'rect'][0]
+    info = [i for i in annot_read._get_editable_annotations(pdf) if i['tool'] == 'rect'][0]
     assert info['created'] == before['created']
     assert {r.get('text') or r.get('state') for r in info['replies']} == {'Why?', 'Accepted'}
 
@@ -242,7 +242,7 @@ def test_lifting_a_shape_and_putting_it_back_keeps_its_thread(client, session):
 def test_replies_are_not_offered_for_lifting(client, session):
     _threaded_square(client, session)
     pdf = entry.sessions[session]['pages'][0]['pdf_bytes']
-    assert [i['tool'] for i in V._get_editable_annotations(pdf)] == ['rect']
+    assert [i['tool'] for i in annot_read._get_editable_annotations(pdf)] == ['rect']
 
 
 # ── undo ────────────────────────────────────────────────────────────────────
@@ -284,7 +284,7 @@ def test_an_acrobat_style_thread_is_read_and_marked_ticks_are_ignored(session):
     buf = io.BytesIO()
     w.write(buf)
 
-    (item,) = V._get_annotations(buf.getvalue())
+    (item,) = annot_read._get_annotations(buf.getvalue())
     assert item['text'] == 'Check totals' and item['idx'] == 0
     assert item['created'] == '2026-01-01T09:00:00+00:00'
     assert [(r['text'], r['author']) for r in item['replies']] == [('Done', 'Author')]
