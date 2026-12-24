@@ -47,7 +47,7 @@ def _one_image_page():
 def _image_pixels(pdf_bytes):
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
         xobjs = pdf.pages[0].Resources.XObject
-        obj, = [x for x in xobjs.values() if x.Subtype == '/Image']
+        obj, = [x for _, x in xobjs.items() if x.Subtype == '/Image']
         return pikepdf.PdfImage(obj).as_pil_image().convert('RGB')
 
 
