@@ -2,6 +2,7 @@
 import io
 import pypdf as _pypdf
 import uuid
+from pdf import measure as _measure
 from pdf.annot_appearance import (_SHAPE_MAX_POINTS, _read_color_arr, _TEXT_MARKUP_DEFAULT_RGB,
                                   _callout_geometry_raw, _clean_points, _is_review_stamp,
                                   _is_text_markup, _line_end_names, _listed_stamp,
@@ -249,6 +250,8 @@ def _get_annotations(pdf_bytes):
                 subtype = str(ann.get('/Subtype', ''))
                 if ann.get('/IRT') is not None:
                     continue                # a reply/status: rides on its parent
+                if ann.get('/PWFill') is not None:
+                    continue                # a tick or date typed onto a form
                 if subtype in ('/Text', '/FreeText'):
                     # FreeText drawn with the "Text" tool is page markup, not a
                     # comment: it is listed, but has no popup and no comment
@@ -312,6 +315,8 @@ def _get_annotations(pdf_bytes):
                     if not entry['text']:
                         nm = str(ann.get('/Name', '') or '').lstrip('/')
                         entry['text'] = nm
+                if _measure.read(ann):
+                    entry['kind'] = 'measure'
                 result.append(entry)
                 if not markup:
                     editable_idx += 1
@@ -464,6 +469,20 @@ def _parse_da_style(da):
 
 
 def _annot_edit_info(ann, idx):
+    """_drawn_edit_info, with the tool that made the item where that was one of
+    the measuring or form-filling ones."""
+    info = _drawn_edit_info(ann, idx)
+    if info:
+        mark = str(ann.get('/PWFill', '')).lstrip('/').lower()
+        scale = _measure.read(ann)
+        if mark in ('tick', 'cross', 'date'):
+            info['tool'] = mark
+        elif scale and info['tool'] in ('line', 'polygon'):
+            info.update({'tool': 'measure', 'measure': scale})
+    return info
+
+
+def _drawn_edit_info(ann, idx):
     """Parse a single annotation into a draft-rebuildable dict, or None if the
     viewer doesn't support editing it.  annot_idx is the raw /Annots position."""
     subtype = str(ann.get('/Subtype', ''))

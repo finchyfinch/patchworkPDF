@@ -1567,6 +1567,12 @@ async function doExportExcelTables() {
 
 // ─── Header / Footer ─────────────────────────────────────────────────────
 function showHFModal() {
+  if (_curPanel() === 'panel-viewer') {
+    if (_blockedByRestriction()) return;
+    if (!SESSION_ID || !allPages.length) { showToast(window.t('toast.open_a_document_first_to_use')); return; }
+    commitDraft();
+    if (_activeAnnotTool) _disarmTool();
+  }
   document.getElementById('hf-modal').style.display = 'flex';
 }
 
@@ -1574,11 +1580,15 @@ function hideHFModal() {
   document.getElementById('hf-modal').style.display = 'none';
 }
 
+// Layout and the Viewer's Edit tab share this dialog; it stamps the document in view.
 async function applyHeaderFooter() {
-  if (!sessionId || pages.length === 0) return;
+  const inViewer = _curPanel() === 'panel-viewer';
+  const sid  = inViewer ? SESSION_ID : sessionId;
+  const list = inViewer ? allPages : pages;
+  if (!sid || !list.length) return;
 
   const config = {
-    session_id: sessionId,
+    session_id: sid,
     header: {
       left:   document.getElementById('hf-h-left').value.trim(),
       centre: document.getElementById('hf-h-centre').value.trim(),
@@ -1593,8 +1603,8 @@ async function applyHeaderFooter() {
     size:   parseInt(document.getElementById('hf-size').value, 10) || 10,
     color:  document.getElementById('hf-color').value,
     margin: parseInt(document.getElementById('hf-margin').value, 10) || 18,
-    total_pages: pages.length,
-    filenames: pages.map(p => p.filename || ''),
+    total_pages: list.length,
+    filenames: list.map(p => p.filename || ''),
   };
 
   // Skip if all fields are empty
@@ -1605,23 +1615,27 @@ async function applyHeaderFooter() {
   hideHFModal();
   showLoading(window.t('ui.applying_header_footer'));
   try {
-    const res = await apiFetch('/api/header_footer', {
+    const send = () => apiFetch('/api/header_footer', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(config),
     });
+    const res = await (inViewer ? _queueAnnotOp(send) : send());
     if (!res.ok) {
       throw await resErr(res);
     }
     const data = await res.json();
     if (data.updated) {
-      _layoutDirty();
-      data.updated.forEach(u => {
-        const pg = pages.find(p => p.id === u.id);
-        if (pg && u.thumbnail) pg.thumbnail = u.thumbnail;
-      });
-      renderGrid();
-      if (typeof vRefreshHistory === 'function') vRefreshHistory(data);   // one Undo step
+      if (inViewer) _showRewritten(Object.assign({ pages: data.updated }, data));
+      else {
+        _layoutDirty();
+        data.updated.forEach(u => {
+          const pg = pages.find(p => p.id === u.id);
+          if (pg && u.thumbnail) pg.thumbnail = u.thumbnail;
+        });
+        renderGrid();
+        if (typeof vRefreshHistory === 'function') vRefreshHistory(data);   // one Undo step
+      }
       if (data.failed)
         showToast(window.t('toast.hf_partial', {failed: data.failed}), 'error');
       else

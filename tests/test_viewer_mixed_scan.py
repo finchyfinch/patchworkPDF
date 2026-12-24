@@ -332,10 +332,11 @@ def test_a_row_becomes_one_block_in_one_undo_step(client):
         assert r.status_code == 200, r.get_data(as_text=True)
         d = r.get_json()
         assert d['success'] and d['undo_count'] >= 1
-        assert _rec(sid).get('merge_regions'), 'the replaced footprint was not recorded'
         text = ''.join(c['c'] for c in _post(client, '/api/viewer/page_text',
                        {'session_id': sid, 'page_id': 'pg1'}).get_json()['chars'])
         assert 'Zebraquokka' in text.replace(' ', '')
+        old = ''.join(t['text'] for t in row).replace(' ', '')
+        assert old not in ''.join(text.split()), 'the replaced words are still in the page'
 
         u = _post(client, '/api/viewer/undo', {'session_id': sid})
         assert u.status_code == 200, u.get_data(as_text=True)

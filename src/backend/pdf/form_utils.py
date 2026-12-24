@@ -116,11 +116,17 @@ def _parse_widget(ref, page_h):
     if len(rv) < 4:
         return None
 
+    choice = _on_state(ann) if ftype == 'radio' else None
+    if choice:
+        # Every button of a group inherits the group's /V, so only /AS says which
+        # one is on.
+        value = 'on' if str(ann.get('/AS', '')) == '/' + choice else 'off'
+
     options = _parse_options(ann, parent)
     font_size = _parse_font_size(ann, parent)
     label = str(_cascade(ann, parent, '/TU', '') or '')
 
-    return {
+    found = {
         'id':        str(uuid.uuid4()),
         'name':      name,
         'type':      ftype,
@@ -137,6 +143,18 @@ def _parse_widget(ref, page_h):
         'readonly':  bool(ff & 1),
         'source':    'existing',
     }
+    if choice:
+        found['choice'] = choice
+    return found
+
+
+def _on_state(widget):
+    """The name of a button's "on" look, without the slash; None if it has none."""
+    try:
+        looks = _resolve(_resolve(widget.get('/AP'))['/N'])
+        return next((str(k)[1:] for k in looks.keys() if str(k) != '/Off'), None)
+    except Exception:
+        return None
 
 
 def _parse_options(ann, parent):
@@ -278,6 +296,8 @@ def _button_on_state(field):
     """The export ("on") state Name for a checkbox/radio, derived from its first
     option when present, else 'Yes'."""
     opts = field.get('options') or []
+    if field.get('type') == 'radio' and field.get('choice'):
+        return _sanitize_state_name(field['choice'])
     if field.get('type') == 'radio' and opts:
         return _sanitize_state_name(opts[0])
     return 'Yes'
@@ -340,11 +360,33 @@ def _build_widget(field):
         w['/V']   = pikepdf.String(field.get('value', ''))
         w['/DA']  = pikepdf.String(da)
 
+    w['/Ff'] = int(w.get('/Ff', 0)) | (2 if field.get('required') else 0) \
+        | (1 if field.get('readonly') else 0)
     return w
 
 
-def delete_field_from_page_pdf(pdf_bytes, field_name):
-    """Remove a Widget annotation by /T name from a single-page PDF."""
+def _widget_name(widget):
+    """/T, which a radio button or a repeated field has on its parent."""
+    t = widget.get('/T')
+    if t is None and widget.get('/Parent') is not None:
+        t = widget['/Parent'].get('/T')
+    return None if t is None else str(t)
+
+
+def _is_at(widget, field):
+    try:
+        r = [float(v) for v in widget['/Rect']]
+    except Exception:
+        return False
+    a = (min(r[0], r[2]), min(r[1], r[3]), max(r[0], r[2]), max(r[1], r[3]))
+    x1, x2 = sorted((float(field['x1']), float(field['x2'])))
+    y1, y2 = sorted((float(field['y1']), float(field['y2'])))
+    return all(abs(p - q) < .6 for p, q in zip(a, (x1, y1, x2, y2)))
+
+
+def delete_field_from_page_pdf(pdf_bytes, field):
+    """Remove one field's widget from a single-page PDF.  The buttons of a group
+    share a name, so the place decides which one."""
     try:
         import pikepdf
         with pikepdf.open(io.BytesIO(pdf_bytes)) as doc:
@@ -354,15 +396,13 @@ def delete_field_from_page_pdf(pdf_bytes, field_name):
             annots = page.get('/Annots')
             if not annots:
                 return pdf_bytes
-            kept = []
-            for a in annots:
-                try:
-                    if (str(a.get('/Subtype', '')) == '/Widget' and
-                            str(a.get('/T', '')) == field_name):
-                        continue
-                    kept.append(a)
-                except Exception:
-                    kept.append(a)
+            named = [a for a in annots if str(a.get('/Subtype', '')) == '/Widget'
+                     and _widget_name(a) in (None, field.get('name') or '')]
+            gone = next((a for a in named if _is_at(a, field)),
+                        named[0] if len(named) == 1 else None)
+            if gone is None:
+                return pdf_bytes
+            kept = [a for a in annots if a.objgen != gone.objgen]
             page['/Annots'] = pikepdf.Array(kept)
             buf = io.BytesIO()
             doc.save(buf)
@@ -385,62 +425,58 @@ def build_acroform_on_save(merged_pdf_bytes, session_pages):
 
     Returns updated bytes, or the original if no fields exist / on error.
     """
-    name_to_field = {}
-    for p in session_pages:
-        for f in p.get('form_fields', []):
-            if f.get('name'):
-                name_to_field[f['name']] = f
-
-    if not name_to_field:
+    if not any(p.get('form_fields') for p in session_pages):
         return merged_pdf_bytes
 
     try:
         import pikepdf
         with pikepdf.open(io.BytesIO(merged_pdf_bytes)) as doc:
-            # Collect every widget, grouping by /T name so that radio widgets
-            # sharing a name can be wired into ONE mutually-exclusive field.
-            by_name = {}          # name -> [widget, ...]
-            unnamed = []          # widgets with no /T (or unmanaged) — kept as-is
-            for page in doc.pages:
-                annots = page.get('/Annots')
-                if not annots:
-                    continue
-                for a in annots:
+            fields, groups, roots = [], {}, set()
+            for pi, page in enumerate(doc.pages):
+                known = (session_pages[pi].get('form_fields') or []
+                         if pi < len(session_pages) else [])
+                for a in page.get('/Annots') or []:
                     try:
                         if str(a.get('/Subtype', '')) != '/Widget':
                             continue
-                        t = a.get('/T')
-                        if t is None:
-                            unnamed.append(a)
-                        else:
-                            by_name.setdefault(str(t), []).append(a)
-                    except Exception:
-                        continue
-
-            fields = list(unnamed)
-            for name, widgets in by_name.items():
-                field = name_to_field.get(name)
-                ftype = (field or {}).get('type', '')
-                try:
-                    if ftype == 'radio' and len(widgets) > 1:
-                        fields.append(_build_radio_group(pikepdf, doc, name,
-                                                         widgets, field))
-                    elif ftype in ('checkbox', 'radio'):
-                        w = widgets[0]
-                        on_state = _button_on_state(field or {})
-                        is_on = _button_is_on(field or {}, on_state)
-                        _attach_button_appearance(pikepdf, doc, w, ftype,
-                                                  on_state, is_on)
-                        w['/V'] = pikepdf.Name('/' + (on_state if is_on else 'Off'))
-                        fields.extend(widgets)
-                    else:
-                        if field:
-                            for w in widgets:
-                                _apply_value(w, field)
-                        fields.extend(widgets)
-                except Exception as fe:
-                    logger.warning(f'[form_utils] field {name!r} on-save: {fe}')
-                    fields.extend(widgets)
+                        name = _widget_name(a)
+                        # Splitting a document into pages cuts a widget off from
+                        # the parent that had its name: go by the place.
+                        mine = [f for f in known if f.get('name') and name in (None, f['name'])]
+                        field = next((f for f in mine if _is_at(a, f)),
+                                     mine[0] if len(mine) == 1 and name else None)
+                        if field and name is None:
+                            name = field['name']
+                            if '/Parent' in a:
+                                del a['/Parent']
+                            for k, v in _build_widget(field).items():
+                                if k in ('/T', '/FT', '/Ff', '/DA', '/Opt') and k not in a:
+                                    a[k] = v
+                        ftype = (field or {}).get('type', '')
+                        if ftype == 'radio':
+                            groups.setdefault(name, []).append((a, field))
+                            continue
+                        if ftype == 'checkbox':
+                            on_state = _on_state(a) or _button_on_state(field)
+                            is_on = _button_is_on(field, on_state)
+                            _attach_button_appearance(pikepdf, doc, a, ftype, on_state, is_on)
+                            a['/V'] = pikepdf.Name('/' + (on_state if is_on else 'Off'))
+                        elif field:
+                            _apply_value(a, field)
+                        root = a
+                        while root.get('/Parent') is not None and root.objgen not in roots:
+                            up = root['/Parent']
+                            if field and up.get('/T') is not None and '/V' in a:
+                                up['/V'] = a['/V']
+                            root = up
+                        if root.objgen not in roots:
+                            roots.add(root.objgen)
+                            fields.append(root)
+                    except Exception as fe:
+                        logger.warning(f'[form_utils] a field on page {pi + 1}: {fe}')
+                        fields.append(a)
+            for name, buttons in groups.items():
+                fields.append(_build_radio_group(pikepdf, doc, name, buttons))
 
             if fields:
                 helv = doc.make_indirect(pikepdf.Dictionary(
@@ -464,47 +500,36 @@ def build_acroform_on_save(merged_pdf_bytes, session_pages):
         return merged_pdf_bytes
 
 
-def _build_radio_group(pikepdf, doc, name, widgets, field):
-    """Wire several like-named radio widgets into one mutually-exclusive field.
-
-    Standard PDF radio groups are a single /Btn field (the parent) with each
-    button as a /Kids widget carrying a distinct on-state.  Previously each
-    widget was an independent top-level field, so selecting one never cleared the
-    others.  Here we build the parent, give each kid its own export state (from
-    the field's options list, else Choice0/1/…), attach on/off appearances, and
-    select the current value.  Returns the indirect parent-field reference to add
-    to /AcroForm /Fields."""
-    field = field or {}
-    options = field.get('options') or []
-    selected = _sanitize_state_name(field.get('value')) if field.get('value') else None
-
-    parent = pikepdf.Dictionary(
+def _build_radio_group(pikepdf, doc, name, buttons):
+    """Wire like-named radio widgets, [(widget, field)], into one field where only
+    one can be on: a /Btn parent with each button as a kid that has its own "on"
+    name.  Returns the parent, for /AcroForm /Fields."""
+    required = any(f.get('required') for _w, f in buttons)
+    parent = doc.make_indirect(pikepdf.Dictionary(
         FT=pikepdf.Name('/Btn'),
         T=pikepdf.String(name),
-        Ff=pikepdf.Integer(1 << 15),          # Radio
-    )
-    parent_ref = doc.make_indirect(parent)
-
-    kids = []
-    chosen = '/Off'
-    for i, w in enumerate(widgets):
-        on_state = (_sanitize_state_name(options[i]) if i < len(options)
-                    else f'Choice{i}')
-        is_on = (selected == on_state)
+        Ff=(1 << 15) | (2 if required else 0),
+    ))
+    kids, taken, chosen = [], set(), '/Off'
+    for i, (w, field) in enumerate(buttons):
+        on_state = _button_on_state(field)
+        if on_state in taken or not (field.get('choice') or field.get('options')):
+            on_state = next(s for s in (f'Choice{k}' for k in range(i, 10 ** 6))
+                            if s not in taken)
+        taken.add(on_state)
+        is_on = chosen == '/Off' and _button_is_on(field, on_state)
         if is_on:
             chosen = '/' + on_state
         _attach_button_appearance(pikepdf, doc, w, 'radio', on_state, is_on)
-        # The name/type live on the parent now; the kid inherits them.
+        # The name and type live on the parent now.
         for k in ('/T', '/FT', '/Ff', '/V'):
             if k in w:
                 del w[k]
-        w['/Parent'] = parent_ref
+        w['/Parent'] = parent
         kids.append(w)
-
     parent['/Kids'] = pikepdf.Array(kids)
-    parent['/V']    = pikepdf.Name(chosen)
-    parent['/DV']   = pikepdf.Name(chosen)
-    return parent_ref
+    parent['/V'] = parent['/DV'] = pikepdf.Name(chosen)
+    return parent
 
 
 def _apply_value(widget, field):

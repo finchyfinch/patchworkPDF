@@ -776,16 +776,21 @@ const SHORTCUTS = [
     { desc: 'Paste an image from the clipboard', keys: ['Mod+V'], scope: 'Viewer' },
   ]},
 ];
+// After the table above: the tool rows come from the panel's own list.
+function _shortcutGroups() {
+  const tools = _PANEL_TOOLS.filter(r => r[3]).map(r => ({ i18n: r[2], desc: r[1], keys: [r[3]] }));
+  return SHORTCUTS.concat({ group: 'Tools', items: [{ desc: 'Select', keys: ['V'] }, { desc: 'Hand', keys: ['H'] }, ...tools] });
+}
 
 function _renderShortcuts() {
   const grid = document.getElementById('sc-grid');
   if (!grid) return;
-  grid.innerHTML = SHORTCUTS.map(sec => `
+  grid.innerHTML = _shortcutGroups().map(sec => `
     <section class="sc-sec">
       <h4 class="sc-sec-title">${_tr('cmd.', sec.group)}</h4>
       ${sec.items.map(it => `
         <div class="sc-row">
-          <span class="sc-desc">${_tr('cmd.', it.desc)}${it.scope ? `<span class="sc-scope">${_tr('cmd.', it.scope)}</span>` : ''}</span>
+          <span class="sc-desc">${it.i18n ? _cmdTitle({ i18n: it.i18n, title: it.desc }) : _tr('cmd.', it.desc)}${it.scope ? `<span class="sc-scope">${_tr('cmd.', it.scope)}</span>` : ''}</span>
           <span class="sc-keys">${fmtKeys(it.keys)}</span>
         </div>`).join('')}
     </section>`).join('');
@@ -871,20 +876,78 @@ function _cmdSave(saveAs) {
 }
 
 // Every tool in the right panel, with the locale key of its button there, so
-// the palette and the panel never use different names for one tool.
+// the palette and the panel never use different names for one tool, and the
+// single key that picks it.
 const _PANEL_TOOLS = [
-  ['sticky', 'Sticky', 'at_tool_sticky.sticky'],   ['text', 'Text', 'at_tool_text.text'],
-  ['callout', 'Callout', 'at_tool_callout.callout'], ['stamp', 'Stamp', 'at_tool_stamp.stamp'],
-  ['highlight', 'Highlight', 'at_tool_highlight.highlight'],
-  ['rect', 'Rectangle', 'at_tool_rect.rectangle'], ['ellipse', 'Ellipse', 'at_tool_ellipse.ellipse'],
-  ['line', 'Line', 'at_tool_line.line'],           ['polygon', 'Polygon', 'at_tool_polygon.polygon'],
-  ['pen', 'Pen', 'at_tool_pen.pen'],
-  ['edittext', 'Edit text', 'at_tool_edittext.edit_text'],
-  ['pagetext', 'Add text', 'at_tool_pagetext.add_text'],
-  ['image', 'Image', 'at_tool_image.image'],       ['redact', 'Redact', 'tool_redact.redact'],
-  ['watermark', 'Watermark', 'tool_watermark.watermark'], ['crop', 'Crop', 'tool_crop.crop'],
-  ['formfield', 'Field', 'tool_formfield.field'],  ['signature', 'Sign', 'at_tool_signature.sign'],
+  ['sticky', 'Sticky', 'at_tool_sticky.sticky', 'N'], ['text', 'Text box', 'at_tool_text.text', 'T'],
+  ['callout', 'Callout', 'at_tool_callout.callout', 'K'], ['stamp', 'Stamp', 'at_tool_stamp.stamp', 'S'],
+  ['pen', 'Pen', 'at_tool_pen.pen', 'P'],
+  ['highlight', 'Highlight', 'at_tool_highlight.highlight', 'U'],
+  ['underline', 'Underline', 'at_tool_mark.underline', ''], ['strikeout', 'Strike out', 'at_tool_mark.strikeout', ''],
+  ['squiggly', 'Squiggly', 'at_tool_mark.squiggly', ''],
+  ['measure', 'Measure', 'at_tool_measure.measure', 'M'],
+  ['rect', 'Rectangle', 'at_tool_rect.rectangle', 'R'], ['ellipse', 'Ellipse', 'at_tool_ellipse.ellipse', 'E'],
+  ['line', 'Line', 'at_tool_line.line', 'L'], ['polygon', 'Polygon', 'at_tool_polygon.polygon', 'G'],
+  ['edittext', 'Edit text', 'at_tool_edittext.edit_text', 'W'],
+  ['pagetext', 'Type on page', 'at_tool_pagetext.add_text', 'Y'],
+  ['image', 'Image', 'at_tool_image.image', 'I'], ['redact', 'Redact', 'tool_redact.redact', 'X'],
+  ['link', 'Link', 'at_tool_link.link', ''],
+  ['watermark', 'Watermark', 'tool_watermark.watermark', ''], ['crop', 'Crop', 'tool_crop.crop', 'C'],
+  ['formfield', 'Field', 'tool_formfield.field', 'F'], ['signature', 'Sign', 'at_tool_signature.sign', 'J'],
+  ['tick', 'Tick', 'at_tool_fill.tick', ''], ['cross', 'Cross', 'at_tool_fill.cross', ''],
+  ['date', 'Date', 'at_tool_fill.date', ''],
 ];
+
+// The key in each tool's tooltip.  The language sweep rewrites the titles, so
+// this runs after it.
+function _showToolKeys() {
+  _PANEL_TOOLS.forEach(([tool, , , key]) => {
+    const btn = document.getElementById('at-tool-' + tool);
+    if (!btn || !key) return;
+    btn.title = btn.title.replace(/ \[[A-Z]\]$/, '') + ` [${key}]`;
+    btn.setAttribute('aria-keyshortcuts', key);
+  });
+}
+window.addEventListener('pw-lang-changed', _showToolKeys);
+if (window.I18N && window.I18N.ready) window.I18N.ready.then(() => {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _showToolKeys);
+  else _showToolKeys();
+});
+
+function _dialogOpen() {
+  if (_shortcutsOpen() || _cpIsOpen()) return true;
+  return [..._DIALOGS, 'about-modal', 'diag-modal'].some(id => {
+    const el = document.getElementById(id);
+    return el && getComputedStyle(el).display !== 'none';
+  });
+}
+
+// One letter picks a tool (V select, H hand), never while typing, in a menu or
+// behind a dialog.
+document.addEventListener('keydown', e => {
+  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.repeat) return;
+  const key = (e.key || '').length === 1 ? e.key.toUpperCase() : '';
+  if (key < 'A' || key > 'Z') return;
+  const ae = document.activeElement;
+  const tag = (ae && ae.tagName) || '';
+  const typing = /^(TEXTAREA|SELECT)$/.test(tag) || (ae && ae.isContentEditable)
+    || (tag === 'INPUT' && !/^(checkbox|radio|range|color|button)$/.test(ae.type));
+  if (typing || _curPanel() !== 'panel-viewer' || !_hasDoc() || _dialogOpen() || _openCtxMenu()) return;
+  if (key === 'V' || key === 'H') {
+    e.preventDefault();
+    _call('setViewerTool', key === 'H' ? 'hand' : 'pointer');
+    if (key === 'V' && typeof _activeAnnotTool !== 'undefined' && _activeAnnotTool) {
+      _call('commitDraft'); _call('_disarmTool');
+    }
+    return;
+  }
+  const row = _PANEL_TOOLS.find(r => r[3] === key);
+  if (!row) return;
+  e.preventDefault();
+  if (typeof rightCollapsed !== 'undefined' && rightCollapsed) _call('toggleRightPanel');
+  _call('selectAnnotTool', row[0]);
+});
+
 
 const COMMANDS = [
   // ── File ──
@@ -897,6 +960,11 @@ const COMMANDS = [
   { title: 'Document properties',section: 'File', keywords: ['metadata', 'title', 'author', 'info'], when: _wViewer, enabled: _hasDoc, run: () => _call('showDocProperties') },
   { title: 'Password protect…',  section: 'File', keywords: ['encrypt', 'lock', 'security'], when: _wViewer, enabled: _hasDoc, run: () => _call('showPasswordProtectModal') },
   { title: 'Watermark every page…', section: 'File', keywords: ['stamp', 'draft', 'all pages'], enabled: _hasDoc, run: () => _call('wmViewerApplyAll') },
+  { title: 'Make scans searchable…', section: 'File', keywords: ['ocr', 'text', 'recognise'], enabled: _hasDoc, run: () => _call('fileMenuAction', 'searchable') },
+  { title: 'Flatten…', section: 'File', keywords: ['comments', 'fields', 'lock', 'merge'], enabled: _hasDoc, run: () => _call('fileMenuAction', 'flatten') },
+  { title: 'Copy pages to a new document…', section: 'File', keywords: ['extract', 'split'], enabled: _hasDoc, run: () => _call('fileMenuAction', 'extract') },
+  { title: 'Duplicate page', section: 'Pages', keywords: ['copy'], when: _wViewer, enabled: _hasDoc, run: () => _call('duplicateCurrentPage') },
+  { title: 'Export comments', section: 'File', keywords: ['list', 'excel', 'csv', 'table'], when: _wViewer, enabled: _hasDoc, run: () => _call('exportComments') },
 
   // ── Go to ──
   { title: 'Go to Layout',       section: 'Go to', keywords: ['pages', 'manage', 'reorder', 'merge'], when: (p) => !_wLayout(p), enabled: _hasDoc, run: () => _call('goLayout') },
@@ -915,8 +983,10 @@ const COMMANDS = [
   { title: 'Switch between bookmarks and pages', section: 'View', keywords: ['outline', 'thumbnails', 'toggle'], when: _wViewer, run: () => _call('toggleLeftMode') },
 
   // ── Tools (viewer) ──
-  ..._PANEL_TOOLS.map(([tool, label, i18n]) => ({
-    title: label, i18n, section: 'Tools',
+  { title: 'Select', section: 'Tools', keys: ['V'], keywords: ['pointer', 'arrow'], when: _wViewer, enabled: _hasDoc, run: () => { _call('setViewerTool', 'pointer'); if (_activeAnnotTool) _call('_disarmTool'); } },
+  { title: 'Hand', section: 'Tools', keys: ['H'], keywords: ['pan', 'move', 'scroll'], when: _wViewer, enabled: _hasDoc, run: () => _call('setViewerTool', 'hand') },
+  ..._PANEL_TOOLS.map(([tool, label, i18n, key]) => ({
+    title: label, i18n, section: 'Tools', keys: key ? [key] : undefined,
     keywords: ['markup', 'draw', 'annotate', 'annotation'],
     when: _wViewer, enabled: _hasDoc, run: () => _call('selectAnnotTool', tool),
   })),
@@ -933,7 +1003,7 @@ const COMMANDS = [
   { title: 'Compress',           section: 'Pages', keywords: ['shrink', 'size'], when: _wLayout, run: () => _call('showCompress') },
   { title: 'Delete selected pages', section: 'Pages', keywords: ['remove'], when: _wLayout, run: () => _call('deleteSelectedPages') },
   { title: 'Export as…',         section: 'Pages', keywords: ['save', 'convert', 'word', 'image'], when: _wLayout, run: () => _call('showExportModal') },
-  { title: 'Header / Footer…',   section: 'Pages', keywords: ['page numbers', 'stamp'], when: _wLayout, run: () => _call('showHFModal') },
+  { title: 'Header / Footer…',   section: 'Pages', keywords: ['page numbers', 'stamp'], enabled: _hasDoc, run: () => _call('showHFModal') },
   { title: 'Larger page thumbnails',  section: 'Pages', keywords: ['zoom in', 'bigger', 'grid'], when: _wLayout, run: () => _call('layZoomIn') },
   { title: 'Smaller page thumbnails', section: 'Pages', keywords: ['zoom out', 'smaller', 'grid'], when: _wLayout, run: () => _call('layZoomOut') },
 
@@ -1271,7 +1341,7 @@ function _nameControls(root) {
 }
 
 const _DIALOGS = ['custom-confirm-overlay', 'recovery-overlay', 'doc-props-modal', 'auto-bm-modal',
-  'pw-protect-modal', 'pw-open-modal', 'insert-blank-modal', 'export-modal', 'hf-modal',
+  'pw-protect-modal', 'pw-open-modal', 'insert-blank-modal', 'extract-modal', 'export-modal', 'hf-modal',
   'whats-new-modal', 'license-modal', 'table-modal-overlay'];
 function _nameDialogs() {
   _DIALOGS.forEach(id => {

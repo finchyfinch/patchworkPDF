@@ -662,6 +662,7 @@ function _etPost(url, page_id, body) {
     // enough, say so plainly rather than leave the user to spot the overlap.
     if (data.too_long_for_space)  showToast(window.t('toast.text_too_long_for_space'), 'warn');
     else if (data.shrunk_to_fit)  showToast(window.t('toast.text_shrunk_to_fit'));
+    if (data.only_covered) showToast(window.t('toast.text_only_covered'), 'error');
     vRefreshHistory(data);
     _invalidateViewerPage(page_id);
     if (data.thumbnail) {
@@ -1463,6 +1464,7 @@ function _applyPageSize(page_id, w, h) {
 
 function _cropApply(page_id, rect) {
   return _cropRequest({ session_id: SESSION_ID, page_id,
+                        remove: !!(document.getElementById('at-crop-remove') || {}).checked,
                         rect: { x: rect.x1, y: rect.y1,
                                 x2: rect.x2, y2: rect.y2 } },
                       window.t('toast.crop_applied'));
@@ -1492,20 +1494,44 @@ function _cropRequest(body, okMsg) {
       const pg = allPages.find(p => p.id === page_id);
       if (pg) { pg.thumbnail = data.thumbnail; renderThumbList(); }
     }
-    showToast(okMsg, 'success');
+    // Removing what was cut off takes comments, links and fields with it.
+    if (body.remove) _reloadPageObjects();
+    if (data.left_outside) showToast(window.t('toast.crop_left_outside'), 'error');
+    else showToast(okMsg, 'success');
   })
   .catch(err => showToast(err.message || String(err), 'error')));
 }
 
+// Comments, form fields and links again, after a rewrite that may have removed some.
+function _reloadPageObjects() {
+  hideAnnotTooltip();
+  loadAllAnnotations();
+  loadFormFields();
+  loadAllLinks();
+}
+
+// Everything the screen shows of pages the server has just rewritten.
+// data: a reply with `pages` [{id, thumbnail}] and the undo counts.
+function _showRewritten(data) {
+  if (typeof pwSetDocDirty === 'function') pwSetDocDirty(true);
+  vRefreshHistory(data);
+  (data.pages || []).forEach(u => {
+    const pg = allPages.find(p => p.id === u.id);
+    if (pg && u.thumbnail) pg.thumbnail = u.thumbnail;
+    _invalidateViewerPage(u.id);
+    _etInvalidate(u.id);
+  });
+  renderThumbList();
+  _reloadPageObjects();
+}
+
 // ── Redact: burn a box into the page ────────────────────────────────────────
 //
-// Destructive on the server (the text is scrubbed and the pixels under the box
-// are destroyed inside any image XObject), so it is NOT a draft and there is
+// Destructive on the server (pdf/erase.py takes out the letters, picture pixels,
+// drawn shapes, comments, links and fields, then checks), so it is NOT a draft and there is
 // nothing to select afterwards.  It is still one Ctrl+Z, because the viewer's
 // undo stack snapshots page bytes.
 //
-// The page's render is invalidated rather than patched: the redaction changed
-// the page content, so the cached raster is stale.
 function _rxApply(page_id, rect) {
   return _queueAnnotOp(() => _vFetch('/api/viewer/redact', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -1517,16 +1543,16 @@ function _rxApply(page_id, rect) {
   .then(r => r.json())
   .then(data => {
     if (data.error) throw apiErr(data);
-    if (typeof pwSetDocDirty === 'function') pwSetDocDirty(true);
-    vRefreshHistory(data);
-    _invalidateViewerPage(page_id);
-    if (data.thumbnail) {
-      const pg = allPages.find(p => p.id === page_id);
-      if (pg) { pg.thumbnail = data.thumbnail; renderThumbList(); }
-    }
-    showToast(window.t('toast.redaction_applied'), 'success');
+    _rxDone(data);
   })
   .catch(err => showToast(err.message || String(err), 'error')));
+}
+
+function _rxDone(data) {
+  _showRewritten(data);
+  if (data.flattened)  showToast(window.t('toast.redaction_flattened'), 'info');
+  else if (data.notes) showToast(window.t('toast.redaction_applied_notes', { count: data.notes }), 'success');
+  else                 showToast(window.t('toast.redaction_applied'), 'success');
 }
 
 function _ffDelete(page_id, field_id) {
@@ -1538,8 +1564,10 @@ function _ffDelete(page_id, field_id) {
   .then(data => {
     if (data.error) throw apiErr(data);
     if (typeof pwSetDocDirty === 'function') pwSetDocDirty(true);
+    vRefreshHistory(data);
     _allFormFields[page_id] = (_allFormFields[page_id] || [])
       .filter(f => f.id !== field_id);
+    _ffFillPanel();
     const st = _pageBlocks.get(page_id);
     if (st?.rendered) _populateFormOverlay(page_id, st);
   })

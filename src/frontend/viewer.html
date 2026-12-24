@@ -70,6 +70,20 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 </div>
 
 
+<!-- Copy pages to a new document: offered in the Viewer and in Layout -->
+<div class="dlg-overlay" id="extract-modal" style="display:none" onclick="if(event.target===this)closeExtractModal()">
+  <div class="dlg">
+    <div class="dlg-title" data-i18n="extract_modal.title">Copy pages to a new document</div>
+    <p class="dlg-text" data-i18n="extract_modal.text">The pages stay in this document too. The copy opens in a new tab, ready to save.</p>
+    <label class="field-label" for="extract-range" data-i18n="extract_modal.pages">Pages</label>
+    <input class="field-input" id="extract-range" type="text" placeholder="1-3, 5" onkeydown="if(event.key==='Enter')doExtract()">
+    <div class="dlg-actions dlg-actions-gap">
+      <button class="btn btn-ghost" onclick="closeExtractModal()" data-i18n="confirm.cancel">Cancel</button>
+      <button class="btn btn-accent" onclick="doExtract()" data-i18n="extract_modal.ok">Copy pages</button>
+    </div>
+  </div>
+</div>
+
 <!-- Crash-recovery prompt: shown on launch when unsaved editor drafts are found -->
 <div class="dlg-overlay" id="recovery-overlay" style="display:none">
   <div class="dlg">
@@ -318,7 +332,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
       <!-- ── Tools (docked).  Three tabs, split by what a tool does to the
            document — the one thing a new user cannot see from its icon:
              Comment      an object on top of the page, listed below, removable
-             Edit         changes the document itself (Undo until you save)
+             Edit         changes the document itself
              Fill & Sign  form fields and signatures
            setRightMode / _tabForTool in viewer-*.js decide what shows. -->
       <div id="annot-tools">
@@ -329,7 +343,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
           <div class="at-ctrl-row">
             <span class="at-ctrl-lbl" data-i18n="rp_group.your_name">Name</span>
             <input class="at-inp" id="at-author-name" type="text" maxlength="100" autocomplete="name"
-                   placeholder="Your name — shown on what you add" data-i18n-attr="placeholder:rp_group.your_name_ph;title:rp_group.your_name_tip"
+                   placeholder="Your name" data-i18n-attr="placeholder:rp_group.your_name_ph;title:rp_group.your_name_tip"
                    title="Shown as the author of every comment, reply and status you add">
           </div>
           <div class="at-tool-row" role="group" aria-label="Comment tools" data-i18n-attr="aria-label:rp_group.comment_tools_aria">
@@ -337,9 +351,9 @@ window.addEventListener('load', function () { bootMark('window load event'); });
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M15 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10l6-6V5a2 2 0 0 0-2-2z"/><path d="M15 21v-5a1 1 0 0 1 1-1h5"/></svg>
               <span class="at-tool-lbl" data-i18n="at_tool_sticky.sticky">Sticky</span>
             </button>
-            <button class="at-tool" id="at-tool-text" title="Text — a text box laid on top of the page. It can be moved or deleted, and is listed under Comments." onclick="selectAnnotTool('text')" data-i18n-attr="title:at_tool_text.text_tip">
+            <button class="at-tool" id="at-tool-text" title="Text box — laid on top of the page. It can be moved or deleted, and is listed under Comments." onclick="selectAnnotTool('text')" data-i18n-attr="title:at_tool_text.text_tip">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg>
-              <span class="at-tool-lbl" data-i18n="at_tool_text.text">Text</span>
+              <span class="at-tool-lbl" data-i18n="at_tool_text.text">Text box</span>
             </button>
             <button class="at-tool" id="at-tool-callout" title="Callout — a text box with a leader line pointing at something. Press where it should point, drag to where the text goes." onclick="selectAnnotTool('callout')" data-i18n-attr="title:at_tool_callout.callout_tip">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><rect x="11" y="3" width="10" height="8" rx="1"/><path d="M11 7H7L3 19"/><path d="M3 19l.6-4.2M3 19l3.6-2.4"/></svg>
@@ -349,9 +363,29 @@ window.addEventListener('load', function () { bootMark('window load event'); });
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M9 3h6l-1 7h-4z"/><path d="M5 14a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3H5z"/><path d="M4 21h16"/></svg>
               <span class="at-tool-lbl" data-i18n="at_tool_stamp.stamp">Stamp</span>
             </button>
+            <button class="at-tool" id="at-tool-pen" title="Pen — draw freehand. Tick Highlighter for a wide see-through marker." onclick="selectAnnotTool('pen')" data-i18n-attr="title:at_tool_pen.pen_tip">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M17 3l4 4L8 20l-5 1 1-5z"/><path d="M14 6l4 4"/></svg>
+              <span class="at-tool-lbl" data-i18n="at_tool_pen.pen">Pen</span>
+            </button>
             <button class="at-tool" id="at-tool-highlight" title="Highlight" onclick="selectAnnotTool('highlight')" data-i18n-attr="title:at_tool_highlight.highlight_tip">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M9 11l-4 4v3h3l4-4"/><path d="M12 8l4 4"/><path d="M14 6l4 4 2-2a2.8 2.8 0 0 0-4-4z"/></svg>
               <span class="at-tool-lbl" data-i18n="at_tool_highlight.highlight">Highlight</span>
+            </button>
+            <button class="at-tool" id="at-tool-underline" title="Underline — drag over words to underline them" onclick="selectAnnotTool('underline')" data-i18n-attr="title:at_tool_mark.underline_tip">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M7 4v7a5 5 0 0 0 10 0V4"/><path d="M5 20h14"/></svg>
+              <span class="at-tool-lbl" data-i18n="at_tool_mark.underline">Underline</span>
+            </button>
+            <button class="at-tool" id="at-tool-strikeout" title="Strike out — drag over words to draw a line through them" onclick="selectAnnotTool('strikeout')" data-i18n-attr="title:at_tool_mark.strikeout_tip">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M16 6a4 3 0 0 0-4-2c-3 0-5 1.5-5 3.500S9 11 12 12s5 2 5 4.500S15 20 12 20s-5-1-5-3"/><path d="M4 12h16"/></svg>
+              <span class="at-tool-lbl" data-i18n="at_tool_mark.strikeout">Strike out</span>
+            </button>
+            <button class="at-tool" id="at-tool-squiggly" title="Squiggly — drag over words to put a wavy line under them" onclick="selectAnnotTool('squiggly')" data-i18n-attr="title:at_tool_mark.squiggly_tip">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M8 13l4-9 4 9M9.5 10h5"/><path d="M3 19c1.5-2 3-2 4.5 0s3 2 4.5 0 3-2 4.5 0 3 2 4.5 0"/></svg>
+              <span class="at-tool-lbl" data-i18n="at_tool_mark.squiggly">Squiggly</span>
+            </button>
+            <button class="at-tool" id="at-tool-measure" title="Measure — a distance (drag) or an area (click each corner), at the scale of the drawing" onclick="selectAnnotTool('measure')" data-i18n-attr="title:at_tool_measure.measure_tip">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M3 16L16 3l5 5L8 21z"/><path d="M7 12l2 2M10 9l2.5 2.5M13 6l2 2"/></svg>
+              <span class="at-tool-lbl" data-i18n="at_tool_measure.measure">Measure</span>
             </button>
             <button class="at-tool" id="at-tool-rect" title="Rectangle" onclick="selectAnnotTool('rect')" data-i18n-attr="title:at_tool_rect.rectangle_tip">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><rect x="3.5" y="5.5" width="17" height="13" rx="1.5"/></svg>
@@ -369,28 +403,24 @@ window.addEventListener('load', function () { bootMark('window load event'); });
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" width="18" height="18"><path d="M12 3l8.5 6.2-3.2 10.3H6.7L3.5 9.2z"/></svg>
               <span class="at-tool-lbl" data-i18n="at_tool_polygon.polygon">Polygon</span>
             </button>
-            <button class="at-tool" id="at-tool-pen" title="Pen — draw freehand. Tick Highlighter for a wide see-through marker." onclick="selectAnnotTool('pen')" data-i18n-attr="title:at_tool_pen.pen_tip">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M17 3l4 4L8 20l-5 1 1-5z"/><path d="M14 6l4 4"/></svg>
-              <span class="at-tool-lbl" data-i18n="at_tool_pen.pen">Pen</span>
-            </button>
           </div>
         </div>
         <div class="rp-group" id="rp-group-edit" style="display:none">
-          <div class="at-section-note at-section-note-warn" data-i18n="rp_group.edit_note">Changes the document itself. Undo works until you save.</div>
+          <div class="at-section-note" data-i18n="rp_group.edit_note">Changes the document itself. Undo works until you close it.</div>
           <div class="at-tool-row" role="group" aria-label="Edit tools" data-i18n-attr="aria-label:rp_group.edit_tools_aria">
             <button class="at-tool" id="at-tool-edittext" title="Edit text — click any of the document's own text to change, move or delete it" onclick="selectAnnotTool('edittext')" data-i18n-attr="title:at_tool_edittext.edit_text_tip">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M5 3l14 9-7 1-3 7z"/></svg>
               <span class="at-tool-lbl" data-i18n="at_tool_edittext.edit_text">Edit text</span>
             </button>
-            <button class="at-tool" id="at-tool-pagetext" title="Add text — click to type a line, or drag a box for a paragraph. The text becomes part of the page." onclick="selectAnnotTool('pagetext')" data-i18n-attr="title:at_tool_pagetext.add_text_tip">
+            <button class="at-tool" id="at-tool-pagetext" title="Type on page — click to type a line, or drag a box for a paragraph. The text becomes part of the page." onclick="selectAnnotTool('pagetext')" data-i18n-attr="title:at_tool_pagetext.add_text_tip">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M3 7V4h12v3"/><path d="M9 4v16"/><path d="M6 20h6"/><path d="M19 13v6"/><path d="M16 16h6"/></svg>
-              <span class="at-tool-lbl" data-i18n="at_tool_pagetext.add_text">Add text</span>
+              <span class="at-tool-lbl" data-i18n="at_tool_pagetext.add_text">Type on page</span>
             </button>
             <button class="at-tool" id="at-tool-image" title="Insert image (pick a file, then drag on the page)" onclick="selectAnnotTool('image')" data-i18n-attr="title:at_tool_image.insert_image_pick_a_tip">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
               <span class="at-tool-lbl" data-i18n="at_tool_image.image">Image</span>
             </button>
-            <button class="at-tool" id="at-tool-redact" title="Redaction — drag to permanently remove content. This cannot be undone once saved." onclick="selectAnnotTool('redact')" data-i18n-attr="title:at_tool_redact.redaction_drag_permanent_tip">
+            <button class="at-tool" id="at-tool-redact" title="Redaction — drag to permanently remove content. This cannot be undone once the document is closed." onclick="selectAnnotTool('redact')" data-i18n-attr="title:at_tool_redact.redaction_drag_permanent_tip">
               <svg viewBox="0 0 24 24" fill="currentColor" stroke="none" width="18" height="18"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>
               <span class="at-tool-lbl" data-i18n="tool_redact.redact">Redact</span>
             </button>
@@ -398,9 +428,18 @@ window.addEventListener('load', function () { bootMark('window load event'); });
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" width="18" height="18"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
               <span class="at-tool-lbl" data-i18n="tool_watermark.watermark">Watermark</span>
             </button>
+            <button class="at-tool" id="at-tool-link" title="Link — drag a box over words or a picture, then say where it goes. Click a link to change it." onclick="selectAnnotTool('link')" data-i18n-attr="title:at_tool_link.link_tip">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M10 13a5 5 0 0 0 7.5 .5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+              <span class="at-tool-lbl" data-i18n="at_tool_link.link">Link</span>
+            </button>
             <button class="at-tool" id="at-tool-crop" title="Crop page — drag to mark the area to keep" onclick="selectAnnotTool('crop')" data-i18n-attr="title:tool_crop.crop_page_drag_to_tip">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" width="18" height="18"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg>
               <span class="at-tool-lbl" data-i18n="tool_crop.crop">Crop</span>
+            </button>
+            <!-- A dialog, not a tool: nothing is armed. -->
+            <button class="at-tool" id="at-open-hf" title="Header and footer — page numbers, date or file name on every page" onclick="showHFModal()" data-i18n-attr="title:at_tool_hf.header_footer_tip">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><rect x="4" y="2.5" width="16" height="19" rx="1.5"/><path d="M8 6h8M8 18h8"/></svg>
+              <span class="at-tool-lbl" data-i18n="at_tool_hf.header_footer">Header, footer</span>
             </button>
           </div>
         </div>
@@ -411,9 +450,21 @@ window.addEventListener('load', function () { bootMark('window load event'); });
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" width="18" height="18"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
               <span class="at-tool-lbl" data-i18n="tool_formfield.field">Field</span>
             </button>
-            <button class="at-tool" id="at-tool-signature" title="Signature (type a name, then click to place)" onclick="selectAnnotTool('signature')" data-i18n-attr="title:at_tool_signature.signature_type_a_name_tip">
+            <button class="at-tool" id="at-tool-signature" title="Signature — type it, draw it or use a picture, then click to place it" onclick="selectAnnotTool('signature')" data-i18n-attr="title:at_tool_signature.signature_type_a_name_tip">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M3 17c3-3 5-6 5-9a4 4 0 0 0-8 0"/><line x1="10" y1="17" x2="22" y2="17"/></svg>
               <span class="at-tool-lbl" data-i18n="at_tool_signature.sign">Sign</span>
+            </button>
+            <button class="at-tool" id="at-tool-tick" title="Tick — click where the tick goes" onclick="selectAnnotTool('tick')" data-i18n-attr="title:at_tool_fill.tick_tip">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M4 13l5 5L20 6"/></svg>
+              <span class="at-tool-lbl" data-i18n="at_tool_fill.tick">Tick</span>
+            </button>
+            <button class="at-tool" id="at-tool-cross" title="Cross — click where the cross goes" onclick="selectAnnotTool('cross')" data-i18n-attr="title:at_tool_fill.cross_tip">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M5 5l14 14M19 5L5 19"/></svg>
+              <span class="at-tool-lbl" data-i18n="at_tool_fill.cross">Cross</span>
+            </button>
+            <button class="at-tool" id="at-tool-date" title="Date — click where the date goes" onclick="selectAnnotTool('date')" data-i18n-attr="title:at_tool_fill.date_tip">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><rect x="3.5" y="5" width="17" height="16" rx="2"/><path d="M3.5 10h17M8 2.5V7M16 2.5V7"/></svg>
+              <span class="at-tool-lbl" data-i18n="at_tool_fill.date">Date</span>
             </button>
           </div>
         </div>
@@ -506,8 +557,8 @@ window.addEventListener('load', function () { bootMark('window load event'); });
               <input class="at-color" id="at-pt-color" type="color" value="#000000">
             </label>
           </div>
-          <div class="at-note at-note-warn" data-i18n="at_pagetext_props.permanent_note">
-            Becomes part of the page, not a note on top of it — it cannot be selected or deleted afterwards. Undo works until you save.
+          <div class="at-note" data-i18n="at_pagetext_props.permanent_note">
+            Becomes part of the page, not a note on top of it — it cannot be selected or deleted afterwards. Undo works until you close the document.
           </div>
         </div>
 
@@ -515,7 +566,7 @@ window.addEventListener('load', function () { bootMark('window load event'); });
         <div id="at-ff-props" style="display:none">
           <div class="at-ctrl-row">
             <span class="at-ctrl-lbl" data-i18n="ed_ff_section.type">Type</span>
-            <select class="at-sel" id="at-ff-type" title="Form field type" data-i18n-attr="title:ff_type.form_field_type_tip">
+            <select class="at-sel" id="at-ff-type" onchange="ffTypeChanged()" title="Form field type" data-i18n-attr="title:ff_type.form_field_type_tip">
               <option value="text" data-i18n="ff_type.text_field">Text Field</option>
               <option value="multiline" data-i18n="ff_type.multiline_text">Multiline Text</option>
               <option value="checkbox" data-i18n="ff_type.checkbox">Checkbox</option>
@@ -524,17 +575,43 @@ window.addEventListener('load', function () { bootMark('window load event'); });
               <option value="radio" data-i18n="ff_type.radio_button">Radio Button</option>
             </select>
           </div>
+          <div class="at-ctrl-row">
+            <span class="at-ctrl-lbl" data-i18n="at_ff_props.name">Name</span>
+            <input class="at-inp" id="at-ff-name" type="text" maxlength="100" onchange="ffPanelChanged()"
+                   placeholder="Made for you if left empty" data-i18n-attr="placeholder:at_ff_props.name_ph">
+          </div>
+          <div class="at-ctrl-row" id="at-ff-choice-row" style="display:none">
+            <span class="at-ctrl-lbl" data-i18n="at_ff_props.choice">Answer</span>
+            <input class="at-inp" id="at-ff-choice" type="text" maxlength="60" onchange="ffPanelChanged()"
+                   title="What this button stands for when it is chosen" data-i18n-attr="title:at_ff_props.choice_tip">
+          </div>
+          <div class="at-ctrl-row at-row-top" id="at-ff-options-row" style="display:none">
+            <span class="at-ctrl-lbl" data-i18n="at_ff_props.choices">Choices</span>
+            <textarea class="at-inp at-area" id="at-ff-options" rows="4" onchange="ffPanelChanged()"
+                      placeholder="One on each line" data-i18n-attr="placeholder:at_ff_props.choices_ph"></textarea>
+          </div>
+          <div class="at-ctrl-row">
+            <span class="at-ctrl-lbl"></span>
+            <label class="at-check"><input type="checkbox" id="at-ff-required" onchange="ffPanelChanged()">
+              <span data-i18n="at_ff_props.required">Must be filled in</span></label>
+          </div>
+          <div class="at-note" id="at-ff-radio-hint" style="display:none" data-i18n="at_ff_props.radio_hint">Buttons with the same name form a group: only one of them can be chosen.</div>
+          <button class="btn btn-ghost tool-full-btn text-sm" id="at-ff-delete" style="display:none" onclick="ffDeleteSelected()" data-i18n="at_ff_props.delete">Delete this field</button>
           <div class="at-note" data-i18n="at_ff_props.edit_hint">
             Drag a field to move it, drag a corner to resize, Del to remove.
           </div>
         </div>
 
         <!-- Redaction notice (shown while the Redact tool is armed).  Redaction
-             destroys the text and the pixels underneath, so the panel says so
-             plainly: Undo works, but only until the document is saved. -->
+             destroys what is underneath, so the panel says so plainly. -->
         <div id="at-redact-props" style="display:none">
           <div class="at-note at-note-warn" data-i18n="at_redact_props.permanent_note">
-            Removes the content underneath, not just its appearance. Undo works until you save.
+            Removes everything under the box: text, pictures, comments and links. Undo works until you close the document.
+          </div>
+          <div class="at-stack">
+            <label class="at-field-lbl" for="at-rx-find" data-i18n="at_redact_props.find">Or remove a word or number everywhere:</label>
+            <input class="at-inp" id="at-rx-find" type="text" maxlength="200" onkeydown="if(event.key==='Enter')redactFindAll()">
+            <button class="btn btn-ghost tool-full-btn text-sm" onclick="redactFindAll()" data-i18n="at_redact_props.find_btn">Find and redact…</button>
           </div>
         </div>
 
@@ -571,21 +648,54 @@ window.addEventListener('load', function () { bootMark('window load event'); });
               <option value="0" data-i18n="wm_angle.0_flat">0° (flat)</option>
               <option value="90">90°</option>
             </select>
-            <span class="at-ctrl-lbl lbl-auto" data-i18n="ed_wm_props.layout">Layout</span>
+          </div>
+          <div class="at-ctrl-row">
+            <span class="at-ctrl-lbl" data-i18n="ed_wm_props.layout">Layout</span>
             <select class="at-sel" id="at-wm-layout" onchange="wmViewerPreview()">
               <option value="center" data-i18n="wm_layout.centred">Centred</option>
               <option value="tiled" data-i18n="wm_layout.tiled">Tiled</option>
             </select>
           </div>
-          <button class="btn btn-ghost tool-full-btn text-sm" id="at-wm-apply" onclick="wmViewerApply()" data-i18n="at_wm_props.stamp_this_page">Stamp this page</button>
-          <div class="at-note" id="at-wm-target" data-i18n="at_wm_props.applies_to_current">Applies to the page you are viewing.</div>
+          <div class="btn-row">
+            <button class="btn btn-ghost flex-fill text-sm" id="at-wm-apply" onclick="wmViewerApply()" data-i18n="at_wm_props.stamp_this_page">This page</button>
+            <button class="btn btn-ghost flex-fill text-sm" id="at-wm-apply-all" onclick="wmViewerApplyAll()" data-i18n="at_wm_props.stamp_every_page">Every page</button>
+          </div>
+        </div>
+
+        <!-- Link (shown while the Link tool is armed) -->
+        <div id="at-link-props" style="display:none">
+          <div class="at-note" data-i18n="at_link_props.hint">Drag a box where the link should be, or click a link that is already there.</div>
+          <div id="at-lk-form" class="at-stack" style="display:none">
+            <select class="at-sel" id="at-lk-kind" onchange="linkKindChanged()" title="Where the link goes" data-i18n-attr="title:at_link_props.kind_tip">
+              <option value="url" data-i18n="at_link_props.web">Web or e-mail address</option>
+              <option value="page" data-i18n="at_link_props.page">Page of this document</option>
+            </select>
+            <input class="at-inp" id="at-lk-url" type="text" maxlength="2000" placeholder="www.example.com" onkeydown="if(event.key==='Enter')linkApply()" title="Address" data-i18n-attr="title:at_link_props.address_tip">
+            <input class="at-inp" id="at-lk-page" type="number" min="1" step="1" style="display:none" onkeydown="if(event.key==='Enter')linkApply()" title="Page number" data-i18n-attr="title:at_link_props.page_tip">
+            <div class="btn-row">
+              <button class="btn btn-ghost flex-fill text-sm" id="at-lk-apply" onclick="linkApply()">Add link</button>
+              <button class="btn btn-ghost flex-fill text-sm" id="at-lk-delete" style="display:none" onclick="linkRemove()" data-i18n="at_link_props.remove">Remove link</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Date (shown while the Date tool is armed; font and size are the Text row) -->
+        <div id="at-date-props" style="display:none">
+          <div class="at-ctrl-row">
+            <span class="at-ctrl-lbl" data-i18n="at_tool_fill.date">Date</span>
+            <input class="at-inp" id="at-date-text" type="text" maxlength="60" title="What the click puts on the page" data-i18n-attr="title:at_fill_props.date_tip">
+          </div>
         </div>
 
         <!-- Crop options (shown while the Crop tool is armed) -->
         <div id="at-crop-props" style="display:none">
           <div class="at-note" data-i18n="at_crop_props.hint">
-            Trims the page to the area you drag. The rest of the content stays in the file.
+            Trims the page to the area you drag. What is cut off is hidden but stays in the file, unless you tick the box.
           </div>
+          <label class="at-check at-check-wrap" title="Takes the text, pictures, comments and links outside the area out of the file, so nobody can bring them back" data-i18n-attr="title:at_crop_props.remove_tip">
+            <input type="checkbox" id="at-crop-remove">
+            <span data-i18n="at_crop_props.remove">Remove what is cut off</span>
+          </label>
           <button class="btn btn-ghost tool-full-btn text-sm" id="at-crop-clear" onclick="clearViewerCrop()" data-i18n="btn_clear_crop.clear_crop_area">Clear crop area</button>
         </div>
 
@@ -645,6 +755,54 @@ window.addEventListener('load', function () { bootMark('window load event'); });
             <span data-i18n="annot_tools.box">Box</span>
           </label>
         </div>
+        </div>
+
+        <!-- Highlight, underline, strike out, squiggly: a colour of their own -->
+        <div class="at-ctrl-row" id="at-hl-props" style="display:none">
+          <span class="at-ctrl-lbl" data-i18n="annot_tools.colour">Colour</span>
+          <input class="at-color" id="at-hl-color" type="color" value="#ffeb00">
+        </div>
+
+        <!-- Tick and cross -->
+        <div class="at-ctrl-row" id="at-mark-props" style="display:none">
+          <span class="at-ctrl-lbl" data-i18n="at_fill_props.mark">Mark</span>
+          <label class="at-field">
+            <span class="at-field-lbl" data-i18n="annot_tools.size">Size</span>
+            <input class="at-num" id="at-mark-size" type="number" min="4" max="200" step="1" value="14" oninput="_markSizeChanged()">
+          </label>
+          <label class="at-field at-field-color">
+            <span class="at-field-lbl" data-i18n="annot_tools.colour">Colour</span>
+            <input class="at-color" id="at-mark-color" type="color" value="#000000">
+          </label>
+        </div>
+
+        <!-- Measure -->
+        <div id="at-measure-props" style="display:none">
+          <div class="at-ctrl-row">
+            <span class="at-ctrl-lbl" data-i18n="at_measure_props.what">What</span>
+            <select class="at-sel" id="at-ms-mode" title="Distance: drag a line. Area: click each corner, double-click to finish." data-i18n-attr="title:at_measure_props.what_tip">
+              <option value="distance" data-i18n="at_measure_props.distance">Distance</option>
+              <option value="area" data-i18n="at_measure_props.area">Area</option>
+            </select>
+          </div>
+          <div class="at-ctrl-row">
+            <span class="at-ctrl-lbl" data-i18n="at_measure_props.scale">Scale</span>
+            <label class="at-field" title="The scale of the drawing: 50 for a 1:50 plan" data-i18n-attr="title:at_measure_props.scale_tip">
+              <span class="at-field-lbl">1 :</span>
+              <input class="at-num at-num-wide" id="at-ms-ratio" type="number" min="0.000001" step="any" value="1" oninput="measureChanged()">
+            </label>
+            <select class="at-sel at-sel-unit" id="at-ms-unit" onchange="measureChanged()" title="Unit" data-i18n-attr="title:at_measure_props.unit_tip">
+              <option value="mm">mm</option><option value="cm">cm</option><option value="m">m</option>
+              <option value="in">in</option><option value="ft">ft</option>
+            </select>
+          </div>
+          <div class="at-stack" id="at-ms-real-row" style="display:none">
+            <label class="at-field-lbl" for="at-ms-real" data-i18n="at_measure_props.real">Scale not known? Type how long this line really is:</label>
+            <div class="btn-row">
+              <input class="at-num at-num-wide" id="at-ms-real" type="number" min="0" step="any" onkeydown="if(event.key==='Enter')measureSetReal()">
+              <button class="btn btn-ghost flex-fill text-sm" onclick="measureSetReal()" data-i18n="at_measure_props.set_scale">Set the scale</button>
+            </div>
+          </div>
         </div>
 
         <!-- Line / shape properties — grid so Style sits on a second row,
@@ -753,6 +911,16 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 
         <!-- Signature properties (shown only while the Signature tool is armed) -->
         <div id="at-sig-props" style="display:none">
+          <div id="at-sig-kept" style="display:none"></div>
+          <div class="at-ctrl-row">
+            <span class="at-ctrl-lbl" data-i18n="at_sig_props.how">How</span>
+            <select class="at-sel" id="at-sig-mode" onchange="_sigPreview()">
+              <option value="type" data-i18n="at_sig_props.type">Type it</option>
+              <option value="draw" data-i18n="at_sig_props.draw">Draw it</option>
+              <option value="image" data-i18n="at_sig_props.image">Use a picture</option>
+            </select>
+          </div>
+          <div id="at-sig-type">
           <div class="at-ctrl-row">
             <span class="at-ctrl-lbl" data-i18n="at_sig_props.name">Name</span>
             <input id="at-sig-name" type="text" placeholder="Your name" oninput="_sigPreview()" data-i18n-attr="placeholder:at_sig_name.your_name_ph">
@@ -767,13 +935,27 @@ window.addEventListener('load', function () { bootMark('window load event'); });
               <option value="'Segoe Print', cursive" data-i18n="at_sig_font.segoe_print">Segoe Print</option>
             </select>
           </div>
+          </div>
+          <div id="at-sig-draw" style="display:none">
+            <canvas id="at-sig-pad" role="img" aria-label="Draw your signature here" data-i18n-attr="aria-label:at_sig_props.pad_aria"></canvas>
+            <button class="btn btn-ghost tool-full-btn text-sm" onclick="sigPadClear()" data-i18n="at_sig_props.clear">Clear</button>
+          </div>
+          <div id="at-sig-image" class="at-stack" style="display:none">
+            <button class="btn btn-ghost tool-full-btn text-sm" onclick="sigPickImage()" data-i18n="at_sig_props.choose">Choose a picture…</button>
+            <label class="at-check at-check-wrap"><input type="checkbox" id="at-sig-nobg" checked onchange="sigImageChanged()">
+              <span data-i18n="at_sig_props.no_paper">Make the white paper see-through</span></label>
+            <input type="file" id="at-sig-file" accept="image/png,image/jpeg,image/gif,image/webp" style="display:none">
+          </div>
+          <div id="at-sig-preview"></div>
           <div class="at-ctrl-row">
             <span class="at-ctrl-lbl" data-i18n="at_sig_props.size">Size</span>
             <input class="at-num" id="at-sig-size" type="number" min="8" max="96" step="1" value="24" oninput="_sigPreview()">
-            <span class="at-ctrl-lbl lbl-auto lbl-gap" data-i18n="at_sig_props.colour">Colour</span>
-            <input class="at-color" id="at-sig-color" type="color" value="#1a1a80" oninput="_sigPreview()">
+            <label class="at-field at-field-color" id="at-sig-color-fld">
+              <span class="at-field-lbl" data-i18n="at_sig_props.colour">Colour</span>
+              <input class="at-color" id="at-sig-color" type="color" value="#1a1a80" oninput="_sigPreview()">
+            </label>
           </div>
-          <div id="at-sig-preview"></div>
+          <button class="btn btn-ghost tool-full-btn text-sm" onclick="sigKeep()" title="Kept on this computer only" data-i18n="at_sig_props.keep" data-i18n-attr="title:at_sig_props.keep_tip">Keep for next time</button>
           <div class="at-hint" data-i18n="at_sig_props.click_on_the_page">Click on the page to place your signature.</div>
         </div>
 
@@ -790,7 +972,8 @@ window.addEventListener('load', function () { bootMark('window load event'); });
            reviewing and reading the list go together.  Outside #annot-tools
            so a read-only document still lets you read and jump to them. -->
       <div id="rp-comments">
-        <div class="at-title at-section" data-i18n="comments.list_title">Comments in this document</div>
+        <div class="at-title at-section cl-head"><span data-i18n="comments.list_title">Comments in this document</span>
+          <button class="btn btn-ghost text-sm" id="comment-export" style="display:none" onclick="exportComments()" title="Open the list as a table in your spreadsheet program" data-i18n="comments.export" data-i18n-attr="title:comments.export_tip">Export</button></div>
         <!-- Type / author / status filters: built by renderComments from what
              the document actually contains. -->
         <div id="comment-filters"></div>
@@ -812,6 +995,9 @@ window.addEventListener('load', function () { bootMark('window load event'); });
     <div class="zp-sep"></div>
     <button class="zp-btn zp-fit" onclick="zoomFitWidth()" title="Fit page to window width" aria-label="Fit page to window width" data-i18n="zoom_pill.fit" data-i18n-attr="title:zoom_pill.fit_page_to_window_tip;aria-label:zoom_pill.fit_page_to_window_aria">Fit</button>
     <div class="zp-sep"></div>
+    <button class="zp-btn" id="zp-hand" onclick="toggleHandTool()" title="Hand — drag the page to move around [H]" aria-label="Hand tool" aria-pressed="false" data-i18n-attr="title:zp_hand.hand_tip;aria-label:vctx_hand.hand_tool">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12V5.500a1.5 1.5 0 0 1 3 0V11V4a1.5 1.5 0 0 1 3 0v7V5.500a1.5 1.5 0 0 1 3 0V12V8.500a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-2c-2 0-3.5-1-4.5-2.500L4 14a1.600 1.600 0 0 1 2.5-2z"/></svg>
+    </button>
     <button class="zp-btn" id="zp-twoup" onclick="toggleTwoUp()" title="Two pages side by side" aria-label="Two pages side by side" aria-pressed="false" data-i18n-attr="title:zp_twoup.two_pages_side_by_tip;aria-label:zp_twoup.two_pages_side_by_aria">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="8" height="16" rx="1"/><rect x="13" y="4" width="8" height="16" rx="1"/></svg>
     </button>
@@ -1053,7 +1239,6 @@ window.addEventListener('load', function () { bootMark('window load event'); });
     Rotate 180&deg;
   </div>
   <div class="vctx-sep"></div>
-  <div class="vctx-sep"></div>
   <div class="menu-label" data-i18n="pg_ctx.insert_blank">Insert blank page</div>
   <div class="vctx-item" onclick="pgCtxInsertBlank(true)" data-i18n="pg_ctx.insert_before">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
@@ -1062,6 +1247,15 @@ window.addEventListener('load', function () { bootMark('window load event'); });
   <div class="vctx-item" onclick="pgCtxInsertBlank(false)" data-i18n="pg_ctx.insert_after">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
     Insert After
+  </div>
+  <div class="vctx-sep"></div>
+  <div class="vctx-item" onclick="pgCtxDuplicate()" data-i18n="pg_ctx.duplicate">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+    Duplicate page
+  </div>
+  <div class="vctx-item" onclick="pgCtxExtract()" data-i18n="pg_ctx.extract">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h7"/><path d="M14 2v6h6v4"/><path d="M15 18h7M19 15l3 3-3 3"/></svg>
+    Copy pages to a new document…
   </div>
   <div class="vctx-sep"></div>
   <div class="vctx-item danger" id="pgctx-delete" onclick="pgCtxDelete()" data-i18n="pg_ctx.delete_page">
@@ -1414,6 +1608,15 @@ window.addEventListener('load', function () { bootMark('window load event'); });
     Insert After
   </div>
   <div class="menu-divider"></div>
+  <div class="menu-item" onclick="contextDuplicate()" data-i18n="pg_ctx.duplicate">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+    Duplicate page
+  </div>
+  <div class="menu-item" onclick="contextExtract()" data-i18n="pg_ctx.extract">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h7"/><path d="M14 2v6h6v4"/><path d="M15 18h7M19 15l3 3-3 3"/></svg>
+    Copy pages to a new document…
+  </div>
+  <div class="menu-divider"></div>
   <div class="menu-item danger" onclick="contextDelete()" data-i18n="context_menu.delete_page">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>
     Delete Page
@@ -1731,6 +1934,15 @@ window.addEventListener('load', function () { bootMark('window load event'); });
     <div class="menu-item" role="menuitem" data-action="watermark-all" data-needs-doc onclick="fileMenuAction('watermark-all')">
       <span class="mi-left" data-i18n="file_menu.watermark_all">Watermark every page…</span>
     </div>
+    <div class="menu-item" role="menuitem" data-action="searchable" data-needs-doc onclick="fileMenuAction('searchable')">
+      <span class="mi-left" data-i18n="file_menu.searchable">Make scans searchable…</span>
+    </div>
+    <div class="menu-item" role="menuitem" data-action="flatten" data-needs-doc onclick="fileMenuAction('flatten')">
+      <span class="mi-left" data-i18n="file_menu.flatten">Flatten…</span>
+    </div>
+    <div class="menu-item" role="menuitem" data-action="extract" data-needs-doc onclick="fileMenuAction('extract')">
+      <span class="mi-left" data-i18n="file_menu.extract">Copy pages to a new document…</span>
+    </div>
     <div class="menu-divider"></div>
     <div class="menu-label" data-i18n="file_menu.recent_files">Recent files</div>
     <div id="file-menu-recent"></div>
@@ -1892,11 +2104,15 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 <div class="dlg-overlay" id="whats-new-modal" style="display:none">
   <div class="dlg">
     <div class="dlg-title" data-i18n="whats_new.title">What's new in this version</div>
-    <div class="whats-new-sub" data-i18n="whats_new.subtitle">Version 3.7 is about trust: what you open, type and protect is still there after you save or print.</div>
+    <div class="whats-new-sub" data-i18n="whats_new.subtitle">Version 3.7 is about trust: what you remove is gone, and what you type and protect is still there after you save. It also brings a set of new tools.</div>
 
     <!-- The text scrolls; the button never leaves the screen. -->
     <div class="whats-new-body">
       <ul class="whats-new-list">
+        <li data-i18n="whats_new.v37_item_redact">Redact now takes the words out of the file. In older versions, some text could stay hidden under the black box. If you shared a file redacted with an older version, redact the original again and replace it. Find and redact removes a word everywhere at once.</li>
+        <li data-i18n="whats_new.v37_item_fill">Fill &amp; Sign: draw your signature or use a picture of it, keep it for next time, and place ticks, crosses and dates.</li>
+        <li data-i18n="whats_new.v37_item_tools">New tools: Measure for distances and areas on drawings, Link, Underline, Strike out and Squiggly. Form fields can be changed after you add them.</li>
+        <li data-i18n="whats_new.v37_item_file">In the File menu: make scans searchable, flatten a document, and copy pages to a new document.</li>
         <li data-i18n="whats_new.v37_item_password">Passwords: a protected PDF opened by double-clicking could be saved again without its password. It now stays protected, keeps its bookmarks and properties, and if protection ever cannot be applied, saving stops and tells you.</li>
         <li data-i18n="whats_new.v37_item_safe_save">Saving is safer: if a save fails part-way (a full disk, a lost network drive), the file you already had is left untouched.</li>
         <li data-i18n="whats_new.v37_item_links">Links inside a document, such as a table of contents or index, keep working after you save, even if you move pages.</li>
@@ -1972,6 +2188,8 @@ window.addEventListener('load', function () { bootMark('window load event'); });
 <script src="/viewer-select.js"></script>
 <script src="/viewer-forms.js"></script>
 <script src="/viewer-page-tools.js"></script>
+<script src="/viewer-fill.js"></script>
+<script src="/viewer-document.js"></script>
 <script src="/viewer-boot.js"></script>
 <script src="/diagnostics.js"></script>
 

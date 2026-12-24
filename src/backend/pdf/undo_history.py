@@ -46,10 +46,17 @@ _ANNOT_HISTORY_BYTES = 64 * 1024 * 1024
 # invisible to the Pointer and could never be edited a second time.
 _PAGE_EDIT_META = ('covered_text_bboxes', 'merge_regions', 'excluded_xobj_names')
 
+# These two are put back when the snapshot has them and otherwise left alone:
+# the untouched scan (a redaction rewrites it) and the form fields (placing,
+# changing, deleting and redacting them are undoable).
+_PAGE_KEPT_META = ('ocr_source_bytes', 'form_fields')
+
 
 def _snapshot_meta(rec):
     import copy as _copy
-    return {k: _copy.deepcopy(rec[k]) for k in _PAGE_EDIT_META if k in rec}
+    meta = {k: _copy.deepcopy(rec[k]) for k in _PAGE_EDIT_META + _PAGE_KEPT_META if k in rec}
+    meta.setdefault('form_fields', [])      # so undoing the first field takes it away
+    return meta
 
 
 def _restore_meta(rec, meta):
@@ -58,6 +65,13 @@ def _restore_meta(rec, meta):
             rec[k] = meta[k]
         else:
             rec.pop(k, None)
+    if meta and 'ocr_source_bytes' in meta:
+        rec['ocr_source_bytes'] = meta['ocr_source_bytes']
+    if meta and 'form_fields' in meta:
+        # What was typed since is not part of the step being undone.
+        typed = {f['id']: f.get('value') for f in rec.get('form_fields') or []}
+        rec['form_fields'] = [{**f, 'value': typed.get(f['id'], f.get('value'))}
+                              for f in meta['form_fields']]
 
 
 def _undo_entry_pages(entry):

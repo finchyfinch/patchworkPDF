@@ -67,18 +67,19 @@ function drawEditableHitAreas(page_id) {
     if (info.tool === 'sticky') return;
     if (info.tool === 'text' && info.is_comment) return;
     let el;
-    if ((info.tool === 'polygon' && info.vertices) || (info.tool === 'pen' && info.strokes)) {
-      const lists = info.tool === 'pen' ? info.strokes : [info.vertices];
+    const poly = _isPolyInfo(info);
+    if (poly || info.strokes) {
+      const lists = info.strokes || [info.vertices];
       el = document.createElementNS(NS_SVG, 'path');
       el.setAttribute('d', lists.map(fl => {
         const pts = [];
         for (let i = 0; i + 1 < fl.length; i += 2) pts.push((fl[i] * scale) + ',' + ((pageH - fl[i + 1]) * scale));
-        return 'M' + pts.join(' L') + (info.tool === 'polygon' && info.closed ? ' Z' : '');
+        return 'M' + pts.join(' L') + (poly && info.closed ? ' Z' : '');
       }).join(' '));
       el.setAttribute('stroke', 'transparent');
       el.setAttribute('stroke-width', Math.max(10, (info.border_width || 1) * scale + 6));
-      el.setAttribute('fill', info.tool === 'polygon' && info.closed ? 'transparent' : 'none');
-    } else if (_isLineTool(info.tool)) {
+      el.setAttribute('fill', poly && info.closed ? 'transparent' : 'none');
+    } else if (_isLineInfo(info)) {
       if (!info.line) return;
       const [x1, y1, x2, y2] = info.line;
       el = document.createElementNS(NS_SVG, 'line');
@@ -162,7 +163,7 @@ function _buildLiftedDraft(info, page_id) {
   const st = _pageBlocks.get(page_id);
   if (!st || !st.rendered) return;
   const scale = st.renderScale * zoomLevel, pageH = st.pageH;
-  const isLine = _isLineTool(info.tool);
+  const isLine = _isLineInfo(info);
 
   const svg = document.createElementNS(NS_SVG, 'svg');
   svg.setAttribute('class', 'annot-draft');
@@ -177,13 +178,13 @@ function _buildLiftedDraft(info, page_id) {
     lineColor: info.border_color || (info.tool === 'highlight' ? [1, 0.92, 0] : [1, 0, 0]),
     lineWidth: (info.border_width != null ? info.border_width : 1),
     lineStyle: info.border_style || 'solid',
-    textBox:   (info.tool === 'text' ? (info.border_width || 0) > 0 : true),   // callout: always
+    textBox:   (info.tool === 'text' ? (info.border_width || 0) > 0 : info.tool !== 'date'),   // callout: always
     fillOn:    !!info.fill_color,                 // restore rect/ellipse interior fill
     fillColor: info.fill_color || [1, 1, 0],
     font:      info.font || 'Helvetica',
     lineStart: (info.line_ends || [])[0] || 'none',
     lineEnd:   (info.line_ends || [])[1] || 'none',
-    closed:    info.tool === 'polygon' ? !!info.closed : true,
+    closed:    _isPolyInfo(info) ? !!info.closed : true,
     highlighter: !!info.highlighter,
   };
 
@@ -203,13 +204,13 @@ function _buildLiftedDraft(info, page_id) {
   if (info.tool === 'callout' && info.tip) {
     _draft.tx = info.tip[0] * scale; _draft.ty = (pageH - info.tip[1]) * scale;
   }
-  if (info.tool === 'polygon' && info.vertices) {
+  if (_isPolyInfo(info)) {
     _draft.kind = 'poly';
     _draft.verts = [];
     for (let i = 0; i + 1 < info.vertices.length; i += 2)
       _draft.verts.push([info.vertices[i] * scale, (pageH - info.vertices[i + 1]) * scale]);
   }
-  if (info.tool === 'pen' && info.strokes) {
+  if (info.strokes) {
     _draft.kind = 'ink';
     _draft.strokes = info.strokes.map(st => {
       const out = [];
@@ -245,6 +246,11 @@ function _buildLiftedDraft(info, page_id) {
   }
 
   _syncToolControlsFromStyle(style, info.tool);   // reflect the lifted style in the panel
+  if (info.measure) _measureSync(info);
+  if (_isMarkTool(info.tool)) {
+    const sz = document.getElementById('at-mark-size');
+    if (sz) sz.value = _markSizeOf(info);
+  }
   if (_isTextBoxTool(info.tool)) {
     _attachTextInput();
     if (_draft.textInput) { _draft.textInput.value = info.text || ''; _fitTextHeight(); }
@@ -280,7 +286,10 @@ function _syncToolControlsFromStyle(style, tool) {
   // strokeless lifted annotation (image stamp, or a no-box text) reports
   // lineWidth 0 — never copy that into the shared Line weight, or every shape
   // drawn afterwards would commit with weight 0 (→ no stroke colour → black).
-  if (tool !== 'image' && style.lineWidth > 0) {
+  if (tool === 'highlight') set('at-hl-color', toHex(style.lineColor));
+  else if (_isMarkTool(tool)) set('at-mark-color', toHex(style.lineColor));
+  else if (tool === 'date') { /* no line of its own */ }
+  else if (tool !== 'image' && style.lineWidth > 0) {
     set('at-line-color',  toHex(style.lineColor));
     set('at-line-weight', style.lineWidth);
     set('at-line-style',  style.lineStyle || 'solid');
@@ -364,14 +373,19 @@ function _queueAnnotOp(fn) {
 // rather than laying an object on top of it, so it does not go through the
 // draft/commitDraft machinery — see _annotMouseDown, which hands 'formfield'
 // off to its own drag before any draft is created.
-const _TOOL_IDS = ['text', 'callout', 'stamp', 'ellipse', 'rect', 'line', 'polygon', 'pen', 'highlight', 'sticky', 'image', 'signature',
+const _TOOL_IDS = ['tick', 'cross', 'date', 'measure', 'link', 'underline', 'strikeout', 'squiggly', 'text', 'callout', 'stamp', 'ellipse', 'rect', 'line', 'polygon', 'pen', 'highlight', 'sticky', 'image', 'signature',
                    'formfield', 'redact', 'watermark', 'crop',
                    'pagetext', 'edittext'];
 // Watermark is a page tool but NOT a drag tool: it takes no geometry (the
 // server positions it from the page's own centre), so it is not in
 // _PAGE_TOOL_DRAG and _annotMouseDown must not start a drag for it.
-const _PAGE_TOOL_IDS = ['formfield', 'redact', 'watermark', 'crop',
+const _PAGE_TOOL_IDS = ['link', 'formfield', 'redact', 'watermark', 'crop',
                         'pagetext', 'edittext'];
+// Marks that follow the words, and the colour each was last given in the panel.
+const _MARK_KIND  = { highlight: 'Highlight', underline: 'Underline',
+                      strikeout: 'StrikeOut', squiggly: 'Squiggly' };
+const _markColour = { highlight: '#ffeb00', underline: '#0073d9',
+                      strikeout: '#db1a1a', squiggly: '#db1a1a' };
 function _isPageTool(tool) { return _PAGE_TOOL_IDS.indexOf(tool) !== -1; }
 
 // The three two-endpoint tools: plain line, single arrowhead, double-ended
@@ -381,9 +395,15 @@ function _isLineTool(tool) {
   return tool === 'line' || tool === 'arrow' || tool === 'darrow';
 }
 
+// What an item already on the page is made of (a measurement is either).
+function _isLineInfo(info) { return _isLineTool(info.tool) || (info.tool === 'measure' && !!info.line); }
+function _isPolyInfo(info) {
+  return !!info.vertices && (info.tool === 'polygon' || info.tool === 'measure');
+}
+
 // Tools whose draft is a text box with the inline editor: Text, and Callout
 // (a text box plus a leader line to a tip point, _draft.tx/ty in block px).
-function _isTextBoxTool(tool) { return tool === 'text' || tool === 'callout'; }
+function _isTextBoxTool(tool) { return tool === 'text' || tool === 'callout' || tool === 'date'; }
 
 // Callout leader — MUST match viewer.py _callout_leader (the preview is the
 // result).  PDF points, y up: box [x1,y1,x2,y2], tip [x,y] → {end, knee}.  The
@@ -501,20 +521,22 @@ function _ctlVal(id, def) {
 function _toolStyle() {
   const boxEl  = document.getElementById('at-text-box');
   const fillEl = document.getElementById('at-fill-on');
+  const tool   = (_draft && _draft.tool) || _activeAnnotTool;
   return {
     textColor: _hexToRgb01(_ctlVal('at-text-color', '#000000')),
     fontSize:  Math.min(96, Math.max(4, parseFloat(_ctlVal('at-text-size', '11')) || 11)),
-    lineColor: _hexToRgb01(_ctlVal('at-line-color', '#ff0000')),
-    lineWidth: Math.min(20, Math.max(0.5, parseFloat(_ctlVal('at-line-weight', '1')) || 0.5)),
+    lineColor: _hexToRgb01(tool === 'highlight' ? _ctlVal('at-hl-color', '#ffeb00')
+      : _isMarkTool(tool) ? _ctlVal('at-mark-color', '#000000') : _ctlVal('at-line-color', '#ff0000')),
+    lineWidth: _isMarkTool(tool) ? _markWidthPt() : Math.min(20, Math.max(0.5, parseFloat(_ctlVal('at-line-weight', '1')) || 0.5)),
     lineStyle: _ctlVal('at-line-style', 'solid'),   // 'solid'|'dashed'|'dotted'
-    textBox:   !!(boxEl && boxEl.checked),   // draw a border box around text?
+    textBox:   tool !== 'date' && !!(boxEl && boxEl.checked),   // draw a border box around text?
     fillOn:    !!(fillEl && fillEl.checked), // fill rect/ellipse interior?
     fillColor: _hexToRgb01(_ctlVal('at-fill-color', '#ffff00')),
     font:      _ctlVal('at-text-font', 'Helvetica'),
     lineStart: _ctlVal('at-line-start', 'none'),     // Line / polyline ends
     lineEnd:   _ctlVal('at-line-end',   'none'),
-    closed:    !!(document.getElementById('at-poly-closed') || {}).checked,
-    highlighter: !!(document.getElementById('at-pen-hl') || {}).checked,
+    closed:    tool === 'measure' || !!(document.getElementById('at-poly-closed') || {}).checked,
+    highlighter: !_isMarkTool(tool) && !!(document.getElementById('at-pen-hl') || {}).checked,
   };
 }
 
@@ -683,6 +705,21 @@ const _STICKY_COLORS = {
   purple: [0.70, 0.30, 1.0],
 };
 
+// The settings that belong to one tool, shown while it is armed.  (Rows shared
+// with an annotation being edited are in _STYLE_ROWS.)
+const _TOOL_PANELS = {
+  'at-sticky-props': 'sticky', 'at-sig-props': 'signature', 'at-ff-props': 'formfield',
+  'at-redact-props': 'redact', 'at-wm-props': 'watermark', 'at-crop-props': 'crop',
+  'at-pagetext-props': 'pagetext', 'at-edittext-props': 'edittext', 'at-link-props': 'link',
+  'at-date-props': 'date',
+};
+function _showToolPanel(tool) {
+  for (const [id, owner] of Object.entries(_TOOL_PANELS)) {
+    const el = document.getElementById(id);
+    if (el) el.style.display = owner === tool ? '' : 'none';
+  }
+}
+
 function _armTool(tool) {
   // Arming a drawing tool must run under the pointer tool. The hand tool's
   // mousedown starts a pan drag on the same left-button press that begins the
@@ -697,29 +734,18 @@ function _armTool(tool) {
     const btn = document.getElementById('at-tool-' + t);
     if (btn) btn.classList.toggle('active', t === tool);
   });
-  // Sticky / Signature tools expose their own fields; both place on a click.
-  const stickyProps = document.getElementById('at-sticky-props');
-  if (stickyProps) stickyProps.style.display = (tool === 'sticky') ? '' : 'none';
-  const sigProps = document.getElementById('at-sig-props');
-  if (sigProps) sigProps.style.display = (tool === 'signature') ? '' : 'none';
-  if (tool === 'signature') _sigPreview();
-  const ffProps = document.getElementById('at-ff-props');
-  if (ffProps) ffProps.style.display = (tool === 'formfield') ? '' : 'none';
+  _showToolPanel(tool);
+  if (tool === 'signature') _sigArm();
+  if (tool === 'date') _dateFill();
+  _lkSelect(null);
+  if (tool === 'formfield') _ffFillPanel(); else _ffSel = null;
   _ffRefreshOverlays();
   if (tool === 'formfield') document.addEventListener('keydown', _ffKey);
   else                      document.removeEventListener('keydown', _ffKey);
-  const rxProps = document.getElementById('at-redact-props');
-  if (rxProps) rxProps.style.display = (tool === 'redact') ? '' : 'none';
-  const wmProps = document.getElementById('at-wm-props');
-  if (wmProps) wmProps.style.display = (tool === 'watermark') ? '' : 'none';
   if (tool === 'watermark') { wmViewerOpacityLabel(); wmViewerPreview(); }
   else _wmClearPreview();
-  const crProps = document.getElementById('at-crop-props');
-  if (crProps) crProps.style.display = (tool === 'crop') ? '' : 'none';
-  const ptProps = document.getElementById('at-pagetext-props');
-  if (ptProps) ptProps.style.display = (tool === 'pagetext') ? '' : 'none';
-  const etProps = document.getElementById('at-edittext-props');
-  if (etProps) etProps.style.display = (tool === 'edittext') ? '' : 'none';
+  const markEl = document.getElementById('at-hl-color');
+  if (markEl && _markColour[tool]) markEl.value = _markColour[tool];
   if (tool === 'edittext') _etArm(); else _etDisarm();
   _refreshStyleRows();
   const area = document.getElementById('canvas-area');
@@ -734,9 +760,14 @@ function _armTool(tool) {
                    redact: 'toast.arm_redact', watermark: 'toast.arm_watermark',
                    crop: 'toast.arm_crop', pagetext: 'toast.arm_pagetext',
                    edittext: 'toast.arm_edittext',
+                   underline: 'toast.arm_textmark', strikeout: 'toast.arm_textmark',
+                   squiggly: 'toast.arm_textmark',
                    callout: 'toast.arm_callout',
                    stamp: 'toast.arm_stamp',
-                   polygon: 'toast.arm_polygon', pen: 'toast.arm_pen' }[tool] || 'toast.arm_draw';
+                   polygon: 'toast.arm_polygon', pen: 'toast.arm_pen',
+                   tick: 'toast.arm_mark', cross: 'toast.arm_mark', date: 'toast.arm_mark',
+                   measure: _measureMode() === 'area' ? 'toast.arm_polygon' : 'toast.arm_measure',
+                   link: 'toast.arm_link' }[tool] || 'toast.arm_draw';
   showToast(window.t(armKey), 'info');
 }
 
@@ -747,26 +778,12 @@ function _disarmTool() {
     const btn = document.getElementById('at-tool-' + t);
     if (btn) btn.classList.remove('active');
   });
-  const stickyProps = document.getElementById('at-sticky-props');
-  if (stickyProps) stickyProps.style.display = 'none';
-  const sigProps = document.getElementById('at-sig-props');
-  if (sigProps) sigProps.style.display = 'none';
-  const ffProps = document.getElementById('at-ff-props');
-  if (ffProps) ffProps.style.display = 'none';
+  _showToolPanel(null);
+  _lkSelect(null);
   _ffSel = null;
   document.removeEventListener('keydown', _ffKey);
   _ffRefreshOverlays();
-  const rxProps = document.getElementById('at-redact-props');
-  if (rxProps) rxProps.style.display = 'none';
-  const wmProps = document.getElementById('at-wm-props');
-  if (wmProps) wmProps.style.display = 'none';
   _wmClearPreview();
-  const crProps = document.getElementById('at-crop-props');
-  if (crProps) crProps.style.display = 'none';
-  const ptProps = document.getElementById('at-pagetext-props');
-  if (ptProps) ptProps.style.display = 'none';
-  const etProps = document.getElementById('at-edittext-props');
-  if (etProps) etProps.style.display = 'none';
   _etDisarm();
   _ptCancelEntry();
   _refreshStyleRows();
@@ -828,19 +845,20 @@ function _restoreLiftedOriginal() {
 // so the panel never shows controls that do nothing (and Add text, which has its
 // own font controls, never shows a second Font row under them).
 const _STYLE_ROWS = {
-  'at-text-props': ['text', 'callout'],
+  'at-text-props': ['text', 'callout', 'date'],
   // The Text tool's Box checkbox borrows the Line colour & weight; a
   // callout's box and leader are drawn in them.
   'at-line-props': ['text', 'callout', 'ellipse', 'rect', 'line', 'arrow', 'darrow',
-                    'cloud', 'highlight', 'polygon', 'pen'],
+                    'cloud', 'polygon', 'pen', 'measure'],
+  'at-hl-props':   ['highlight', 'underline', 'strikeout', 'squiggly'],
   'at-fill-props': ['rect', 'ellipse', 'polygon'],
   'at-ends-props': ['line', 'polygon'],
   'at-poly-props': ['polygon'],
   'at-pen-props':  ['pen'],
   'at-stamp-props': ['stamp'],
+  'at-mark-props':  ['tick', 'cross'],
+  'at-measure-props': ['measure'],
 };
-// A highlight has a colour but no stroke to weigh or dash.
-const _STROKE_ONLY = ['at-line-weight-fld', 'at-line-style-fld'];
 
 function _refreshStyleRows() {
   const tool = _activeAnnotTool || (_draft && _draft.tool) || null;
@@ -848,10 +866,6 @@ function _refreshStyleRows() {
     const el = document.getElementById(id);
     if (el) el.style.display = tools.indexOf(tool) !== -1 ? '' : 'none';
   }
-  _STROKE_ONLY.forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.style.display = tool === 'highlight' ? 'none' : '';
-  });
   // Polygon: an open one (a polyline) has ends and no fill; a closed one the
   // reverse.  Cloud is a style for rectangles and closed polygons only.
   const closed = !!(document.getElementById('at-poly-closed') || {}).checked;
@@ -867,11 +881,12 @@ function _refreshStyleRows() {
   if (cloudOpt) cloudOpt.hidden = !cloudOk;
   if (styleSel && !cloudOk && styleSel.value === 'cloud' && tool) styleSel.value = 'solid';
   const styleFld = document.getElementById('at-line-style-fld');
-  if (styleFld && tool === 'pen') styleFld.style.display = 'none';
+  if (styleFld) styleFld.style.display = tool === 'pen' || tool === 'measure' ? 'none' : '';
+  if (tool === 'measure') _measureRows();
   // A callout's box is always drawn, so the Text tool's Box option is not offered.
   const boxChk = document.getElementById('at-text-box');
   const boxLbl = boxChk && boxChk.closest ? boxChk.closest('label') : null;
-  if (boxLbl) boxLbl.style.display = tool === 'callout' ? 'none' : '';
+  if (boxLbl) boxLbl.style.display = tool === 'callout' || tool === 'date' ? 'none' : '';
   const hint = document.getElementById('at-idle-hint');
   if (hint) hint.style.display = (tool || _rightMode !== 'comment') ? 'none' : '';
 }
@@ -890,7 +905,7 @@ function _updateAnnotDeleteBtn() {
 function _initAnnotToolControls() {
   ['at-text-color', 'at-text-size', 'at-line-color', 'at-line-weight', 'at-line-style', 'at-text-box',
    'at-text-font', 'at-fill-on', 'at-fill-color', 'at-line-start', 'at-line-end',
-   'at-poly-closed', 'at-pen-hl']
+   'at-poly-closed', 'at-pen-hl', 'at-hl-color', 'at-mark-color']
     .forEach(id => {
       const el = document.getElementById(id);
       if (el && !el._annotBound) {
@@ -907,6 +922,14 @@ function _initAnnotToolControls() {
         el.addEventListener('change', handler);   // checkboxes
       }
     });
+  const mark = document.getElementById('at-hl-color');
+  if (mark && !mark._markBound) {
+    mark._markBound = true;
+    mark.addEventListener('input', () => {
+      const tool = _activeAnnotTool || (_draft && _draft.tool);
+      if (_markColour[tool]) _markColour[tool] = mark.value;
+    });
+  }
   // Close shape changes which rows apply, with or without a draft.
   const pc = document.getElementById('at-poly-closed');
   if (pc && !pc._rowsBound) { pc._rowsBound = true; pc.addEventListener('change', _refreshStyleRows); }
@@ -984,70 +1007,6 @@ async function _placeSticky(page_id, px, py) {
   }
 }
 
-// ── Signature (typed name rasterised in a script font → image /Stamp) ─────────
-function _sigPreview() {
-  const el = document.getElementById('at-sig-preview');
-  if (!el) return;
-  const name = (_ctlVal('at-sig-name', '') || '').trim() || window.t('ui.sig_placeholder');
-  el.textContent      = name;
-  el.style.fontFamily = _ctlVal('at-sig-font', "'Segoe Script', cursive");
-  el.style.fontStyle  = 'italic';
-  el.style.fontSize   = Math.min(28, Math.max(12, parseInt(_ctlVal('at-sig-size', '24'), 10) || 24)) + 'px';
-  el.style.color      = _ctlVal('at-sig-color', '#1a1a80');
-}
-
-// Render the name to an offscreen canvas and return {dataUrl, w, h} (px).
-function _renderSignaturePng(name, fontFamily, sizePx, colorHex) {
-  const ss = 4;                                  // supersample for crisp output
-  const c  = document.createElement('canvas');
-  let ctx  = c.getContext('2d');
-  const font = `italic ${sizePx * ss}px ${fontFamily}`;
-  ctx.font = font;
-  const m   = ctx.measureText(name);
-  const asc = m.actualBoundingBoxAscent  || sizePx * ss * 0.8;
-  const dsc = m.actualBoundingBoxDescent || sizePx * ss * 0.35;
-  const pad = Math.round(sizePx * ss * 0.25);
-  c.width   = Math.max(1, Math.ceil(m.width) + pad * 2);
-  c.height  = Math.max(1, Math.ceil(asc + dsc) + pad * 2);
-  ctx = c.getContext('2d');                       // re-fetch after resize
-  ctx.font         = font;
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle    = colorHex;
-  ctx.fillText(name, pad, pad + asc);
-  return { dataUrl: c.toDataURL('image/png'), w: c.width, h: c.height };
-}
-
-async function _placeSignature(page_id, px, py) {
-  const name = (_ctlVal('at-sig-name', '') || '').trim();
-  if (!name) { showToast(window.t('toast.type_a_name_in_the_signature'), 'error'); return; }
-  const font  = _ctlVal('at-sig-font', "'Segoe Script', cursive");
-  const sizePt = Math.min(96, Math.max(8, parseInt(_ctlVal('at-sig-size', '24'), 10) || 24));
-  const color = _ctlVal('at-sig-color', '#1a1a80');
-  const img   = _renderSignaturePng(name, font, sizePt, color);
-  // Place the image at its natural aspect; height ≈ the chosen point size × 1.4.
-  const pdfH = sizePt * 1.4;
-  const pdfW = pdfH * (img.w / img.h);
-  const rect = [px, py - pdfH, px + pdfW, py];    // top-left at the click point
-  try {
-    const res  = await _queueAnnotOp(() => _vFetch('/api/viewer/add_annotation', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ session_id: SESSION_ID, page_id,
-                             subtype: 'Stamp', rect, image: img.dataUrl })
-    }));
-    const data = await res.json();
-    if (data.error) throw apiErr(data);
-    if (typeof pwSetDocDirty === 'function') pwSetDocDirty(true);
-    vRefreshHistory(data);
-    allAnnotations[page_id] = data.annotations || [];
-    if (page_id === currentPageId) pageAnnotations = allAnnotations[page_id];
-    drawPageAnnotations(page_id);
-    _invalidateViewerPage(page_id);
-    showToast(window.t('toast.signature_placed'), 'success');
-  } catch (err) {
-    showToast(window.t('toast.failed') + err.message, 'error');
-  }
-}
-
 // ── Starting a new shape ──────────────────────────────────────────────────────
 function _annotMouseDown(e) {
   if (e.button !== 0 || !_activeAnnotTool) return;
@@ -1068,7 +1027,7 @@ function _annotMouseDown(e) {
 
   // Polygon: each click is a vertex of the shape being built (that draft
   // must NOT be committed by the click, as every other tool's would be).
-  if (_activeAnnotTool === 'polygon') {
+  if (_activeAnnotTool === 'polygon' || (_activeAnnotTool === 'measure' && _measureMode() === 'area')) {
     const bR = block.getBoundingClientRect();
     _polyClick(page_id, st, block, e.clientX - bR.left, e.clientY - bR.top, e.detail || 1);
     return;
@@ -1094,6 +1053,12 @@ function _annotMouseDown(e) {
     _placeSignature(page_id, startX / scale, st.pageH - startY / scale);
     return;
   }
+  if (_isMarkTool(_activeAnnotTool) || _activeAnnotTool === 'date') {
+    const scale = st.renderScale * zoomLevel, px = startX / scale, py = st.pageH - startY / scale;
+    if (_activeAnnotTool === 'date') _placeDate(page_id, px, py);
+    else _placeMark(page_id, _activeAnnotTool, px, py);
+    return;
+  }
 
   // The Pointer works entirely through its own hit-area overlay.
   if (_activeAnnotTool === 'edittext') return;
@@ -1101,12 +1066,12 @@ function _annotMouseDown(e) {
   // Page tools never become a draft: they change the page itself rather than
   // laying an annotation object on top of it, so there is nothing for
   // commitDraft to write.  Each runs its own drag and posts to its own endpoint.
-  if (_isPageTool(_activeAnnotTool)) {
+  if (_isPageTool(_activeAnnotTool) || _PAGE_TOOL_DRAG[_activeAnnotTool]) {
     _pageToolDragStart(_activeAnnotTool, page_id, st, block, bRect, startX, startY);
     return;
   }
 
-  const isLine = _isLineTool(_activeAnnotTool);
+  const isLine = _isLineTool(_activeAnnotTool) || _activeAnnotTool === 'measure';
 
   _drawing = { tool: _activeAnnotTool, page_id, st, block, bRect, startX, startY, isLine };
   // Pen: the stroke is the draft from the first point; it is written on release.
@@ -1239,7 +1204,7 @@ let _polyDraw = null;            // { page_id, block } while a shape is being bu
 function _polyClick(page_id, st, block, x, y, detail) {
   if (!_polyDraw) {
     if (_draft) commitDraft();
-    _draft = _makeDraftFrom({ tool: 'polygon', page_id, st, block, isLine: false });
+    _draft = _makeDraftFrom({ tool: _activeAnnotTool === 'measure' ? 'measure' : 'polygon', page_id, st, block, isLine: false });
     _draft.kind = 'poly';
     _draft.verts = [[x, y]];
     _draft.cursor = [x, y];
@@ -1373,6 +1338,8 @@ function _draftRender() {
     const ends = _draftLineEnds(_draft);
     _drawLineEnd(svg, ends[1], _draft.x2, _draft.y2, _draft.x1, _draft.y1, stroke, swDisp);
     _drawLineEnd(svg, ends[0], _draft.x1, _draft.y1, _draft.x2, _draft.y2, stroke, swDisp);
+    if (_draft.tool === 'measure')
+      _measureDrawLabel(svg, _draft, [[_draft.x1, _draft.y1], [_draft.x2, _draft.y2]]);
     _addHandle(svg, _draft.x1, _draft.y1, 'p1');
     _addHandle(svg, _draft.x2, _draft.y2, 'p2');
     return;
@@ -1400,6 +1367,7 @@ function _draftRender() {
     path.style.cursor = 'move';
     if (!_draft.drawing) path.addEventListener('mousedown', ev => _draftStartDrag(ev, 'move'));
     svg.appendChild(path);
+    if (_draft.tool === 'measure') _measureDrawLabel(svg, _draft, pts);
     if (!closed && pts.length >= 2) {
       const n = pts.length;
       _drawLineEnd(svg, s.lineStart, pts[0][0], pts[0][1], pts[1][0], pts[1][1], stroke, swDisp);
@@ -1571,7 +1539,7 @@ function _draftRender() {
     shape.setAttribute('width', w); shape.setAttribute('height', h);
     shape.setAttribute('fill', _isTextBoxTool(_draft.tool) ? 'rgba(0,0,0,0.001)' : fillCss);
     // A callout's box is always drawn (in the line colour and weight).
-    if (_draft.tool === 'text' && !s.textBox) {
+    if ((_draft.tool === 'text' || _draft.tool === 'date') && !s.textBox) {
       // No box requested → show a faint dashed guide while editing only
       // (this guide is NOT part of the committed annotation).
       shape.setAttribute('stroke', 'rgba(120,120,140,0.9)');
@@ -1649,6 +1617,7 @@ function _cloudPathD(bx, by, w, h, arc) {
 // The ends a line-like draft carries: the Line tool's own choice, or the
 // fixed heads of the pre-v3.5 Arrow / Dbl Arrow drafts.
 function _draftLineEnds(d) {
+  if (d.tool === 'measure') return ['slash', 'slash'];
   if (d.tool === 'arrow')  return ['none', 'open'];
   if (d.tool === 'darrow') return ['open', 'open'];
   return [d.style.lineStart || 'none', d.style.lineEnd || 'none'];
@@ -2012,6 +1981,8 @@ function _removeDraft() {
   _refreshEditHitAreas();
 }
 
+const _FILL_NAMES = { tick: 'Tick', cross: 'Cross', date: 'Date' };
+
 // ── The live draft as an add_annotation body ────────────────────────────────
 // Geometry converted from display px to PDF points. Session/page are NOT set —
 // the caller decides which page it lands on, so a copied draft can be pasted
@@ -2025,7 +1996,8 @@ function _draftToAddBody(d) {
   const subtypeMap = { text:'FreeText', callout:'FreeText', rect:'Square', ellipse:'Circle',
                        line:'Line', arrow:'Line', darrow:'Line', cloud:'Polygon',
                        highlight:'Highlight', image:'Stamp', stamp:'Stamp',
-                       polygon:'Polygon', pen:'Ink' };
+                       polygon:'Polygon', pen:'Ink', tick:'Ink', cross:'Ink', date:'FreeText',
+                       measure: d.kind === 'line' ? 'Line' : 'Polygon' };
   const subtype = subtypeMap[d.tool];
   if (!subtype) return null;
   if (d.tool === 'stamp' && !(d.stamp && d.stamp.label)) return null;
@@ -2038,8 +2010,10 @@ function _draftToAddBody(d) {
   // re-attached, along with the original creation date.
   if (d.created) body.created = d.created;
   if (d.replies && d.replies.length) body.replies = d.replies;
+  if (d.tool === 'measure') body.measure = _measureParams();
+  if (_FILL_NAMES[d.tool]) body.fill_mark = _FILL_NAMES[d.tool];
 
-  if (d.tool === 'text') {
+  if (d.tool === 'text' || d.tool === 'date') {
     const text = (d.textInput ? d.textInput.value : '').trim();
     if (!text) return null;                  // don't create empty notes
     body.rect       = [d.x/scale, pageH - (d.y + d.h)/scale,
@@ -2063,7 +2037,7 @@ function _draftToAddBody(d) {
     body.font        = s.font || 'Helvetica';
     body.border_width = Math.max(0.5, s.lineWidth);
     body.is_comment  = false;
-  } else if (d.tool === 'polygon') {
+  } else if (d.kind === 'poly') {
     const closed = !!s.closed;
     if (!d.verts || d.verts.length < (closed ? 3 : 2)) return null;
     body.subtype  = closed ? 'Polygon' : 'PolyLine';
@@ -2072,12 +2046,12 @@ function _draftToAddBody(d) {
     body.border_style = cloud ? 'cloud' : (s.lineStyle === 'cloud' ? 'solid' : (s.lineStyle || 'solid'));
     if (closed && !cloud && s.fillOn && s.fillColor) body.fill_color = s.fillColor;
     if (!closed) body.line_ends = [s.lineStart || 'none', s.lineEnd || 'none'];
-  } else if (d.tool === 'pen') {
+  } else if (d.kind === 'ink') {
     const strokes = (d.strokes || []).filter(st => st.length);
     if (!strokes.length) return null;
     body.ink = strokes.map(st => [].concat(...st.map(p => [p[0] / scale, pageH - p[1] / scale])));
     body.highlighter = !!s.highlighter;
-  } else if (_isLineTool(d.tool)) {
+  } else if (d.kind === 'line') {
     body.line  = [d.x1/scale, pageH - d.y1/scale, d.x2/scale, pageH - d.y2/scale];
     body.line_ends   = _draftLineEnds(d);
     body.arrow       = body.line_ends[1] !== 'none';
@@ -2225,6 +2199,7 @@ async function _viewerHistoryNow(which) {
     // that — so take the dimensions the server measured rather than leaving the
     // page laid out at the size the undo just replaced.
     _applyPageSize(pid, data.width_pts, data.height_pts);
+    _ffSel = null;
     _invalidateViewerPage(pid);    // re-render the page raster
     // The restored bytes are different text: the Pointer's ids are stale.
     _etInvalidate(pid);
@@ -2243,6 +2218,9 @@ async function _viewerHistoryNow(which) {
     });
     if (data.also && data.also.length) renderThumbList();
     renderComments();
+    hideAnnotTooltip();          // the comment it describes may be gone
+    loadFormFields();            // fields and links are part of a step too
+    loadAllLinks();
     _scrollPageIntoView(pid);
     showToast(window.t(which === 'undo' ? 'toast.undone' : 'toast.redone'), 'success');
   } catch (err) {

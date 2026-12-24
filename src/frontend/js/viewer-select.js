@@ -27,6 +27,8 @@ function _updateViewerCursor() {
   if (area) area.style.cursor = viewerTool === 'hand' ? 'grab' : 'default';
 }
 
+function toggleHandTool() { setViewerTool(viewerTool === 'hand' ? 'pointer' : 'hand'); }
+
 // ── Context menu ─────────────────────────────────────────────────────────────
 function _showCtxMenu(e) {
   e.preventDefault();
@@ -61,6 +63,11 @@ function _hideCtxMenu() {
 }
 
 function _updateCtxMenuActive() {
+  const hand = document.getElementById('zp-hand');
+  if (hand) {
+    hand.classList.toggle('active', viewerTool === 'hand');
+    hand.setAttribute('aria-pressed', String(viewerTool === 'hand'));
+  }
   const cp = document.getElementById('vctx-pointer');
   const ch = document.getElementById('vctx-hand');
   if (cp) cp.classList.toggle('active', viewerTool === 'pointer');
@@ -209,7 +216,7 @@ function _annotsFullyInRect(page_id, sx, sy, sw, sh) {
     // Same exclusions as lift-to-edit: comments keep their popup flow.
     if (info.tool === 'sticky') return false;
     if (info.tool === 'text' && info.is_comment) return false;
-    if (_isLineTool(info.tool)) {
+    if (_isLineInfo(info)) {
       if (!info.line) return false;
       return inside(info.line[0], info.line[1]) && inside(info.line[2], info.line[3]);
     }
@@ -265,28 +272,31 @@ function _annotInfoToAddBody(info) {
   const subtypeMap = { text:'FreeText', callout:'FreeText', rect:'Square', ellipse:'Circle',
                        line:'Line', arrow:'Line', darrow:'Line', cloud:'Polygon',
                        highlight:'Highlight', image:'Stamp', stamp:'Stamp',
-                       polygon:'Polygon', pen:'Ink' };
+                       polygon:'Polygon', pen:'Ink', tick:'Ink', cross:'Ink', date:'FreeText',
+                       measure: info.line ? 'Line' : 'Polygon' };
   const subtype = subtypeMap[info.tool];
   if (!subtype) return null;
   if (info.tool === 'stamp' && !(info.stamp && info.stamp.label)) return null;
-  if (info.tool === 'polygon') {
-    return Object.assign({ subtype: info.closed ? 'Polygon' : 'PolyLine',
+  const extra = Object.assign({}, info.measure ? { measure: info.measure } : {},
+                              _FILL_NAMES[info.tool] ? { fill_mark: _FILL_NAMES[info.tool] } : {});
+  if (_isPolyInfo(info)) {
+    return Object.assign(extra, { subtype: info.closed ? 'Polygon' : 'PolyLine',
       vertices: info.vertices.slice(), border_color: info.border_color,
       border_width: (info.border_width != null ? info.border_width : 1),
       border_style: info.border_style || 'solid', line_ends: info.line_ends },
       info.fill_color && info.closed ? { fill_color: info.fill_color } : {},
       info.author ? { author: info.author } : {});
   }
-  if (info.tool === 'pen') {
-    return Object.assign({ subtype: 'Ink', ink: info.strokes.map(st => st.slice()),
+  if (info.strokes) {
+    return Object.assign(extra, { subtype: 'Ink', ink: info.strokes.map(st => st.slice()),
       border_color: info.border_color, border_width: (info.border_width != null ? info.border_width : 1),
       highlighter: !!info.highlighter }, info.author ? { author: info.author } : {});
   }
-  const body = { subtype,
+  const body = Object.assign(extra, { subtype,
                  border_color: info.border_color,
-                 border_width: (info.border_width != null ? info.border_width : 1) };
+                 border_width: (info.border_width != null ? info.border_width : 1) });
   if (info.author) body.author = info.author;
-  if (info.tool === 'text') {
+  if (info.tool === 'text' || info.tool === 'date') {
     const text = (info.text || '').trim();
     if (!text) return null;                       // don't clone empty notes
     body.rect       = info.rect.slice();
@@ -306,7 +316,7 @@ function _annotInfoToAddBody(info) {
     body.font_size   = info.font_size || 11;
     body.font        = info.font || 'Helvetica';
     body.is_comment  = false;
-  } else if (_isLineTool(info.tool)) {
+  } else if (_isLineInfo(info)) {
     body.line  = info.line.slice();
     body.line_ends   = info.line_ends ? info.line_ends.slice()
                      : [info.tool === 'darrow' ? 'open' : 'none',
@@ -609,21 +619,24 @@ function _tmKind(kind) {
   if (!_tmSel || _blockedByRestriction()) return;
   const sel = _tmSel;
   if (sel.mode === 'selection') {
-    const body = { session_id: SESSION_ID, page_id: sel.page_id, subtype: kind,
-                   quads: sel.quads, text: sel.text, author: _reviewer() };
-    if (_tmLastColor[kind]) body.border_color = _tmLastColor[kind];
     _tmHide();
     clearAllSelectionOverlays();
-    return _queueAnnotOp(() => _vFetch('/api/viewer/add_annotation', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    }).then(r => r.json()).then(data => {
-      _tmApply(sel.page_id, data);
-      showToast(window.t('toast.added_listed'), 'success');
-    })).catch(err => showToast(window.t('toast.failed') + err.message, 'error'));
+    return _tmAdd(kind, sel.page_id, sel.quads, sel.text, _tmLastColor[kind]);
   }
   if (kind === sel.info.markup_kind) return;
   return _tmRestyle({ kind });
+}
+
+function _tmAdd(kind, page_id, quads, text, colour) {
+  const body = { session_id: SESSION_ID, page_id, subtype: kind, quads, text, author: _reviewer() };
+  if (colour) body.border_color = colour;
+  return _queueAnnotOp(() => _vFetch('/api/viewer/add_annotation', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }).then(r => r.json()).then(data => {
+    _tmApply(page_id, data);
+    showToast(window.t('toast.added_listed'), 'success');
+  })).catch(err => showToast(window.t('toast.failed') + err.message, 'error'));
 }
 
 function _tmColor(rgb) {
@@ -935,10 +948,9 @@ async function _copyTextToClipboard(text) {
   }
 }
 
-async function _selectTextInRect(page_id, sx, sy, sw, sh) {
-  const st = _pageBlocks.get(page_id);
-  if (!st) return;
-
+// The page's characters, read (and recognised, on a scan) the first time.  Null,
+// with the reason on screen, when it has none.
+async function _pageChars(page_id) {
   if (_pageTextPageId !== page_id || !_pageTextCache) {
     _pageTextCache  = null;
     _pageTextPageId = null;
@@ -957,14 +969,14 @@ async function _selectTextInRect(page_id, sx, sy, sw, sh) {
       if (!data.has_text) {
         showToast(window.t('toast.no_selectable_text_on_this_page'), 'error');
         clearAllSelectionOverlays();
-        return;
+        return null;
       }
       _pageTextCache  = data.chars || [];
       _pageTextPageId = page_id;
     } catch (err) {
       showToast(window.t('toast.could_not_load_text_data'), 'error');
       clearAllSelectionOverlays();
-      return;
+      return null;
     } finally {
       stopPoll();
       hideLoading();
@@ -974,16 +986,35 @@ async function _selectTextInRect(page_id, sx, sy, sw, sh) {
   if (!_pageTextCache || !_pageTextCache.length) {
     showToast(window.t('toast.no_selectable_text_on_this_page'), 'error');
     clearAllSelectionOverlays();
-    return;
+    return null;
   }
+  return _pageTextCache;
+}
 
-  const b = _displayRectToPdfBounds(page_id, sx, sy, sw, sh);
+// Characters whose boxes overlap the bounds (display-frame points, y up).
+function _charsWithin(chars, b) {
+  return chars.filter(ch => ch.x + ch.w > b.minX && ch.x < b.maxX &&
+                            ch.y + ch.h > b.minY && ch.y < b.maxY);
+}
 
-  // Find all characters whose bounding boxes overlap the selection rectangle
-  const selected = _pageTextCache.filter(ch =>
-    ch.x + ch.w > b.minX && ch.x < b.maxX &&
-    ch.y + ch.h > b.minY && ch.y < b.maxY
-  );
+// The Underline / Strikethrough / Squiggly tools: mark the words dragged over.
+async function _tmMarkWords(kind, page_id, r) {
+  const chars = await _pageChars(page_id);
+  if (!chars) return;
+  const lines = _groupCharsIntoLines(_charsWithin(chars,
+    { minX: r.x1, maxX: r.x2, minY: r.y1, maxY: r.y2 }));
+  const quads = _tmQuadsFromLines(lines);
+  if (!quads.length) { showToast(window.t('toast.no_text_in_selection'), 'error'); return; }
+  const tool = kind.toLowerCase();
+  return _tmAdd(kind, page_id, quads, lines.map(l => _charsToText(l.chars)).join('\n').trim(),
+                _hexToRgb01(_markColour[tool]));
+}
+
+async function _selectTextInRect(page_id, sx, sy, sw, sh) {
+  if (!_pageBlocks.get(page_id)) return;
+  const chars = await _pageChars(page_id);
+  if (!chars) return;
+  const selected = _charsWithin(chars, _displayRectToPdfBounds(page_id, sx, sy, sw, sh));
 
   if (!selected.length) {
     showToast(window.t('toast.no_text_in_selection'), 'error');

@@ -156,8 +156,8 @@ async function _sendToPrint(pageIds) {
 // ── Print dialog (in-app page picker) ─────────────────────────────────────────
 // Single source of truth: a Set of 0-based indices into allPages. Thumbnails,
 // the range field and the mode radios all read from and write to it. Pages are
-// numbered 1..N by DOCUMENT POSITION here (what the range field controls), not by
-// the source page_num shown in the left panel.
+// numbered 1..N by DOCUMENT POSITION (what the range field controls), as in the
+// left panel.
 let _printSel  = new Set();
 let _printMode = 'all';
 

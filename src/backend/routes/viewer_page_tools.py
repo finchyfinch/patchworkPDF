@@ -12,7 +12,10 @@ from bootstrap import recovery as _recovery
 from pdf.page_geometry import _display_page_size, _page_dims, _page_display_frame
 from pdf.page_render import _render_thumb_b64
 from pdf.page_text import _block_alignment, _block_row_pitch, _block_rows, _is_mixed_scan
-from pdf.undo_history import (_annot_counts, _annot_push_undo, _pdf_bytes_from_session,
+from pdf import searchable as _searchable
+from pdf import page_rewrite as _rewrite
+from pdf.undo_history import (_annot_counts, _annot_push_undo, _annot_push_undo_group,
+                              _pdf_bytes_from_session,
                               _refresh_page_size)
 from routes.session_guard import serialised_on_session
 
@@ -41,10 +44,8 @@ def register_viewer_page_tools_routes(app, sessions):
 
         A page that is cropped AND rotated is explicitly unsupported by
         apply_edits (routes/editor.py logs 'cropped+rotated page; leaving coords
-        in raw space') and measurement puts content up to 100px out.  For most
-        tools that is a visible mistake the user can undo.  For REDACTION it is a
-        security failure: the box lands somewhere else, nothing is covered, and
-        the operation reports success while the text stays readable.
+        in raw space') and measurement puts content up to 100px out.  Redact
+        does not go through apply_edits and works on such a page.
 
         So refuse.  The viewer's own annotation path handles this combination
         correctly (tests/test_crop_coords.py), so this is specifically about
@@ -63,19 +64,15 @@ def register_viewer_page_tools_routes(app, sessions):
     @app.route('/api/viewer/redact', methods=['POST'])
     @_serialised_on_session
     def viewer_redact():
-        """Burn a redaction box into a page.
+        """Remove everything under a box and paint it black.
 
         Body: {session_id, page_id, rect: {x, y, x2, y2}} in DISPLAY-frame
         points (y-up), i.e. exactly what the viewer drew.
 
-        This is destructive by design: apply_edits scrubs the native text under
-        the box and _burn_redactions_into_images destroys the pixels inside any
-        image XObject, so the content is gone rather than covered.  Undo
-        restores the snapshot pushed here, but only while it is still in the
-        session's history.
+        pdf/erase.py takes out letters, picture pixels, shapes, comments, links
+        and form fields, then checks that nothing readable is left.  Undo
+        restores the snapshot pushed here, for as long as the document is open.
         """
-        from routes.editor import apply_edits
-
         data       = request.json or {}
         session_id = data.get('session_id', '')
         page_id    = data.get('page_id', '')
@@ -87,48 +84,70 @@ def register_viewer_page_tools_routes(app, sessions):
         pdf_bytes, page_rec = _pdf_bytes_from_session(session, page_id)
         if not pdf_bytes:
             return jsonify({'error': 'Page not found'}), 404
-
-        refusal = _page_tool_refusal(pdf_bytes)
-        if refusal:
-            return refusal
-
         try:
-            x1, y1 = float(rect.get('x', 0)),  float(rect.get('y', 0))
-            x2, y2 = float(rect.get('x2', 0)), float(rect.get('y2', 0))
+            rect = {k: float(rect.get(k, 0)) for k in ('x', 'y', 'x2', 'y2')}
         except (TypeError, ValueError):
             return jsonify({'error': 'Bad rect'}), 400
-        if abs(x2 - x1) < 1 or abs(y2 - y1) < 1:
+        if abs(rect['x2'] - rect['x']) < 1 or abs(rect['y2'] - rect['y']) < 1:
             return jsonify({'error': 'Redaction area too small'}), 400
 
-        rot, rW, rH, ox, oy = _page_display_frame(pdf_bytes)
-        dx, dy = _page_tool_offset(rot, ox, oy)
-        disp_w, disp_h = _display_page_size(rot, rW, rH)
+        box = _rewrite.raw_rect(_page_display_frame(pdf_bytes), rect)
+        return _redact_and_reply(session, [(page_rec, [box])])
 
-        box = {'x':  min(x1, x2) + dx, 'y':  min(y1, y2) + dy,
-               'x2': max(x1, x2) + dx, 'y2': max(y1, y2) + dy}
-
-        # Snapshot BEFORE the rewrite — _annot_apply restores this on Ctrl+Z.
-        _preserve_ocr_source(page_rec)
-        _annot_push_undo(session, page_id)
+    def _redact_and_reply(session, todo):
+        before = [(rec, dict(rec)) for rec in session['pages']]
+        for rec, _boxes in todo:
+            _preserve_ocr_source(rec)
+        if len(todo) == 1:
+            _annot_push_undo(session, todo[0][0]['id'])
+        else:
+            _annot_push_undo_group(session, [rec for rec, _boxes in todo])
         try:
-            minimal_edits = {
-                'deleted_ids': [], 'moved': [], 'text_changed': [],
-                'markup': [], 'redacts': [box],
-                'pdf_image_edits': [], 'original_elements': [],
-                'watermark': None,
-            }
-            new_pdf, _ = apply_edits(pdf_bytes, minimal_edits, disp_w, disp_h)
-            page_rec['pdf_bytes'] = new_pdf
-            thumb = _render_thumb_b64(new_pdf)
-            if thumb:
-                page_rec['thumbnail'] = thumb
-            _recovery.mark_dirty(session, page_id)
-            u, r = _annot_counts(session)
-            return jsonify({'success': True, 'thumbnail': thumb,
-                            'undo_count': u, 'redo_count': r})
+            done = _rewrite.redact_pages(session, todo)
         except Exception as exc:
+            # All of it or none: half a redaction would look finished.
             logger.exception('[viewer_redact] failed')
+            for rec, old in before:
+                rec.clear()
+                rec.update(old)
+            session['annot_undo'].pop()
             return jsonify({'error': str(exc)}), 500
+        u, r = _annot_counts(session)
+        return jsonify({'success': True, 'thumbnail': todo[0][0].get('thumbnail'),
+                        'pages': [{'id': rec['id'], 'thumbnail': rec.get('thumbnail'),
+                                   'count': len(boxes)} for rec, boxes in todo],
+                        'notes': done['notes'], 'flattened': done['flattened'],
+                        'undo_count': u, 'redo_count': r})
+
+    @app.route('/api/viewer/redact_matches', methods=['POST'])
+    @_serialised_on_session
+    def viewer_redact_matches():
+        """Redact every place *query* occurs, or only count them (`count_only`).
+
+        Searches the way the search box does, scans and comments included, so
+        what is counted is what the user can see marked.  One undo step."""
+        from pdf.page_search import search_document
+        data    = request.json or {}
+        session = sessions.get(data.get('session_id', ''))
+        query   = (data.get('query') or '').strip()
+        if not session:
+            return jsonify({'error': 'Session not found'}), 404
+        if len(query) < 2:
+            return jsonify({'error': 'Type at least two letters',
+                            'error_key': 'err.redact_query_short'}), 400
+        found = search_document(session, query) or []
+        count = sum(len(m['rects']) for m in found)
+        if data.get('count_only') or not count:
+            return jsonify({'success': True, 'count': count, 'page_count': len(found)})
+        todo = []
+        for m in found:
+            page_rec = session['pages'][m['page_idx']]
+            frame = _page_display_frame(page_rec['pdf_bytes'])
+            boxes = [_rewrite.raw_rect(frame, {
+                'x': r['x'] - .5, 'y': r['y'] - .5,
+                'x2': r['x'] + r['w'] + .5, 'y2': r['y'] + r['h'] + .5}) for r in m['rects']]
+            todo.append((page_rec, boxes))
+        return _redact_and_reply(session, todo)
 
     _WM_LAYOUTS = ('center', 'tiled')
 
@@ -244,6 +263,8 @@ def register_viewer_page_tools_routes(app, sessions):
         """
         from routes.editor import _extract_text_and_graphics
         from pdf.edit_items import _editor_display_orientation, _filter_covered_text_items
+        # A scan we made searchable is edited as the scan it is.
+        pdf_bytes = _searchable.without_layer(pdf_bytes)
         # On an edited scan, OCR the PRISTINE bytes and take native runs from
         # the current ones — otherwise the first edit hides the rest of the
         # page from the Pointer.  See _preserve_ocr_source.
@@ -283,7 +304,7 @@ def register_viewer_page_tools_routes(app, sessions):
             return
         try:
             from routes.editor import is_image_only_page
-            cur = page_rec.get('pdf_bytes', b'')
+            cur = _searchable.without_layer(page_rec.get('pdf_bytes', b''))
             # A MIXED page (a scan reopened with earlier edits in it) is kept
             # too: its pixels are the best record of the scan we will ever get,
             # and stashing them means its OCR is cached across this session's
@@ -312,6 +333,16 @@ def register_viewer_page_tools_routes(app, sessions):
         if src is None and _is_mixed_scan(pdf_bytes):
             src = pdf_bytes
         return src
+
+    def _all_erased(page_rec, items):
+        """Whether every run is really out of the page, and there is no scan to
+        read it from again."""
+        return (not page_rec.get('ocr_source_bytes')
+                and all(t.get('_erased') for t in items))
+
+    def _only_covered(items):
+        """Some of the document's own letters could not be taken out: say so."""
+        return any(not t.get('ocr') and not t.get('_erased') for t in items)
 
     def _record_covered(page_rec, orig, new_text=None):
         """Remember that `orig`'s glyphs are now hidden under a cover rect.
@@ -531,9 +562,12 @@ def register_viewer_page_tools_routes(app, sessions):
                 pdf_bytes, edits, disp_w, disp_h,
                 covered_text_bboxes=page_rec.get('covered_text_bboxes'))
             page_rec['pdf_bytes'] = new_pdf
-            # The originals are covered, not removed — remember where, so the
-            # next page_elements does not offer them again (see _page_elements).
-            if edits['text_changed']:
+            # Words taken out of the page are gone.  Those still in its scan (or
+            # that could only be covered) must not be offered again.
+            still_there = not _all_erased(page_rec, [target])
+            if not still_there:
+                pass
+            elif edits['text_changed']:
                 _record_covered(page_rec, target, edits['text_changed'][0]['text'])
             else:
                 _record_covered(page_rec, target)
@@ -549,7 +583,8 @@ def register_viewer_page_tools_routes(app, sessions):
             fitted = (edits['text_changed'][0].get('_fitted')
                       if edits['text_changed'] else None)
             body = {'success': True, 'thumbnail': thumb,
-                    'undo_count': u, 'redo_count': r}
+                    'undo_count': u, 'redo_count': r,
+                    'only_covered': _only_covered([target])}
             if fitted and fitted.get('overflows'):
                 body['too_long_for_space'] = fitted
             elif fitted and fitted['size'] < fitted['orig_size'] - 0.05:
@@ -725,7 +760,9 @@ def register_viewer_page_tools_routes(app, sessions):
                 pdf_bytes, edits, *_display_page_size(*_page_display_frame(pdf_bytes)[:3]),
                 covered_text_bboxes=page_rec.get('covered_text_bboxes'))
             page_rec['pdf_bytes'] = new_pdf
-            if edits['markup']:
+            if _all_erased(page_rec, picked):
+                pass
+            elif edits['markup']:
                 # The footprint, not per-word ghost boxes: re-OCR can segment the
                 # old words differently from the ids we deleted, and a per-word
                 # box would also hide the new block's own line where it runs past
@@ -741,7 +778,8 @@ def register_viewer_page_tools_routes(app, sessions):
             _recovery.mark_dirty(session, page_id)
             u, r = _annot_counts(session)
             return jsonify({'success': True, 'thumbnail': thumb,
-                            'undo_count': u, 'redo_count': r})
+                            'undo_count': u, 'redo_count': r,
+                            'only_covered': _only_covered(picked)})
         except Exception as exc:
             logger.exception('[viewer_edit_block] failed')
             return jsonify({'error': str(exc)}), 500
@@ -850,9 +888,9 @@ def register_viewer_page_tools_routes(app, sessions):
         carries the new dimensions and the page record is updated with them —
         the client cannot lay the page out correctly otherwise.
 
-        Cropping is not destructive in the PDF sense (the content outside the box
-        is still in the file), but it is a byte rewrite like the rest and joins
-        the same undo stack.
+        What is cropped off stays in the file unless `remove` is set; then it is
+        taken out (pdf/erase.py) and the reply says when some text would not go
+        (`left_outside`).  One undo step either way.
         """
         from routes.editor import apply_edits
 
@@ -874,6 +912,7 @@ def register_viewer_page_tools_routes(app, sessions):
         rot, rW, rH, ox, oy = _page_display_frame(pdf_bytes)
         disp_w, disp_h = _display_page_size(rot, rW, rH)
 
+        left_outside = False
         if data.get('clear'):
             # Restore the CropBox to the MediaBox.  Done here rather than through
             # apply_edits, which only ever narrows it.
@@ -919,6 +958,9 @@ def register_viewer_page_tools_routes(app, sessions):
                     'pdf_image_edits': [], 'original_elements': [],
                     'watermark': None, 'crop': crop,
                 }, disp_w, disp_h)
+                if data.get('remove'):
+                    new_pdf, clean = _rewrite.trim_page(session, page_rec, new_pdf)
+                    left_outside = not clean
             except Exception as exc:
                 logger.exception('[viewer_crop] failed')
                 return jsonify({'error': str(exc)}), 500
@@ -931,7 +973,7 @@ def register_viewer_page_tools_routes(app, sessions):
         _recovery.mark_dirty(session, page_id)
         u, r = _annot_counts(session)
         return jsonify({'success': True, 'thumbnail': thumb,
-                        'width_pts': w, 'height_pts': h,
+                        'width_pts': w, 'height_pts': h, 'left_outside': left_outside,
                         'undo_count': u, 'redo_count': r})
 
     @app.route('/api/viewer/watermark_all', methods=['POST'])

@@ -103,6 +103,7 @@ from routes.viewer_annotations import register_viewer_annotations_routes
 from routes.viewer_bookmarks import register_viewer_bookmarks_routes
 from routes.viewer_page_tools import register_viewer_page_tools_routes
 from routes.viewer_forms import register_viewer_forms_routes
+from routes.viewer_document_tools import register_viewer_document_tools_routes
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +123,7 @@ def register_viewer_routes(app, sessions, inject_token=None):
     register_viewer_bookmarks_routes(app, sessions)
     register_viewer_page_tools_routes(app, sessions)
     register_viewer_forms_routes(app, sessions)
+    register_viewer_document_tools_routes(app, sessions)
 
     # ── Page serving ────────────────────────────────────────────────────────────
 
@@ -433,6 +435,11 @@ def register_viewer_routes(app, sessions, inject_token=None):
                 ws = wb.active
                 for r in rows:
                     ws.append(['' if c is None else str(c) for c in r])
+                # Words from a document are never a formula, whatever they start with.
+                for row in ws.iter_rows():
+                    for cell in row:
+                        if cell.data_type == 'f':
+                            cell.data_type = 's'
                 fd, path = tempfile.mkstemp(prefix='patchwork_table_', suffix='.xlsx')
                 os.close(fd)
                 wb.save(path)

@@ -369,7 +369,7 @@ function showAnnotTooltip(e, ann) {
   const tel = document.getElementById('annot-tooltip-text');
   if (ann.author) { ael.textContent = ann.author; ael.style.display = ''; }
   else            { ael.style.display = 'none'; }
-  tel.textContent = ann.text || '(no content)';
+  tel.textContent = ann.text || window.t('comments.empty_note');
   tt.style.display = 'block';
   moveAnnotTooltip(e);
 }
@@ -556,7 +556,7 @@ function renderBookmarks() {
   }
   list.innerHTML = _bookmarks.map(bm => {
     const pg      = allPages.find(p => p.id === bm.page_id);
-    const pageNum = pg ? pg.page_num : '?';
+    const pageNum = pg ? _pageNo(pg) : '?';
     const indent  = 8 + (bm.level || 0) * 14;
     const sel     = _bmSelected.has(bm.id) ? ' selected' : '';
     return `<div class="bm-item${sel}" style="padding-left:${indent}px"
@@ -640,7 +640,7 @@ function addBookmarkAtCtx() {
   const t = _ctxBookmarkTarget;
   if (!t) { showToast(window.t('toast.right_click_on_a_page_to'), 'error'); return; }
   const pg  = allPages.find(p => p.id === t.page_id);
-  const def = _lastSelectedText || (pg ? window.t('ui.page_n', {n: pg.page_num}) : window.t('ui.bookmark'));
+  const def = _lastSelectedText || (pg ? window.t('ui.page_n', {n: _pageNo(pg)}) : window.t('ui.bookmark'));
   const title = window.prompt(window.t('ui.bookmark_title'), def);
   if (title === null) return;
   _addBookmark(t.page_id, t.y, title.trim() || def);
@@ -651,7 +651,7 @@ function addBookmarkCurrentPage() {
   if (_blockedByRestriction()) return;
   const pg = allPages[currentIdx];
   if (!pg) { showToast(window.t('toast.no_page_open'), 'error'); return; }
-  const def = _lastSelectedText || window.t('ui.page_n', {n: pg.page_num});
+  const def = _lastSelectedText || window.t('ui.page_n', {n: _pageNo(pg)});
   const title = window.prompt(window.t('ui.bookmark_title'), def);
   if (title === null) return;
   _addBookmark(pg.id, null, title.trim() || def);   // null y → top of page
@@ -968,7 +968,7 @@ function _openAutoBookmarkModal(source) {
   if (list) {
     list.innerHTML = _abProposed.map((bm, i) => {
       const pg      = allPages.find(p => p.id === bm.page_id);
-      const pageNum = pg ? pg.page_num : (bm.page_idx != null ? bm.page_idx + 1 : '?');
+      const pageNum = pg ? _pageNo(pg) : (bm.page_idx != null ? bm.page_idx + 1 : '?');
       const indent  = 4 + (bm.level || 0) * 16;
       return `<label class="ab-row">
         <input type="checkbox" class="ab-cb" data-i="${i}" checked>
@@ -1032,6 +1032,7 @@ const _COMMENT_TYPE_KEYS = {
 function _commentTypeLabel(ann) {
   if (ann.kind === 'callout') return window.t('comments.type_callout');
   if (ann.kind === 'stamp') return window.t('comments.type_stamp');
+  if (ann.kind === 'measure') return window.t('comments.type_measure');
   if (ann.kind === 'polygon') return window.t('comments.type_polygon');
   if (ann.kind === 'highlighter') return window.t('comments.type_highlighter');
   if (ann.subtype === 'Line') {
@@ -1053,7 +1054,7 @@ let _replyDraft = '';       // its text, so a re-render does not lose it
 function _commentTypeId(ann) {
   if (ann.kind === 'callout') return 'callout';
   if (ann.kind === 'stamp') return 'stamp';
-  if (ann.kind === 'polygon' || ann.kind === 'highlighter') return ann.kind;
+  if (ann.kind === 'measure' || ann.kind === 'polygon' || ann.kind === 'highlighter') return ann.kind;
   return ann.subtype === 'Line' ? (ann.kind || 'line') : ann.subtype;
 }
 function _commentState(ann) {
@@ -1132,6 +1133,8 @@ function renderComments() {
   const total = items.length;
 
   _renderCommentFilters(items);
+  const exp = document.getElementById('comment-export');
+  if (exp) exp.style.display = total ? '' : 'none';
   if (!total) {
     list.innerHTML = `<div class="no-comments">${escapeHtml(window.t('comments.empty'))}</div>`;
     badge.style.display = 'none';
@@ -1155,7 +1158,7 @@ function renderComments() {
     const [r,g,b] = (ann.color || [1,0.92,0]).map(c => Math.round(Math.min(255,c*255)));
     const dot = `<span class="comment-dot" style="background:rgb(${r},${g},${b})"></span>`;
     const isCurrentPage = p.id === currentPageId;
-    const pageLbl = window.t('comments.page', { n: p.page_num });
+    const pageLbl = window.t('comments.page', { n: _pageNo(p) });
     // A markup (shape, highlight…) usually has no text of its own — show
     // nothing rather than a "(no content)" placeholder for every one.
     const text = ann.text ? escapeHtml(ann.text)

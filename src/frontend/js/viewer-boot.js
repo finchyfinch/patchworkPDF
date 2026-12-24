@@ -26,8 +26,9 @@ async function loadAllLinks() {
     });
     const data = await res.json();
     _allLinks = data.links_by_page || {};
+    _placedLinks = data.all_links || {};
   } catch(_) {
-    _allLinks = {};
+    _allLinks = _placedLinks = {};
   }
   _pageBlocks.forEach((st, pid) => { if (st.rendered) _populateLinkOverlay(pid, st); });
 }
@@ -48,8 +49,11 @@ function _populateLinkOverlay(page_id, st) {
   const ov = document.getElementById('link-ov-' + page_id);
   if (!ov) return;
   ov.innerHTML = '';
-  const links = _allLinks[page_id];
-  if (!links || !links.length || !st.rendered) return;
+  if (st.rendered && _activeAnnotTool === 'link') { _lkDrawEditable(ov, page_id, st); return; }
+  // Web links by their index, then the jumps to a page of this document.
+  const links = (_allLinks[page_id] || []).concat(
+    (_placedLinks[page_id] || []).filter(l => l.dest && allPages.some(p => p.id === l.dest)));
+  if (!links.length || !st.rendered) return;
 
   const active = _linksActive();
   const scale  = st.renderScale * zoomLevel;
@@ -66,9 +70,9 @@ function _populateLinkOverlay(page_id, st) {
     // The tooltip is the whole point of the hover state: it answers "where does
     // this go?" before the click, which is the one question a link overlay on
     // someone else's document has to be able to answer.
-    el.title = link.url;
+    el.title = _lkWhere(link);
     el.setAttribute('role', 'link');
-    el.setAttribute('aria-label', link.url);
+    el.setAttribute('aria-label', el.title);
     el.addEventListener('mousedown', (e) => {
       _linkDownAt = { x: e.clientX, y: e.clientY };
       // Deliberately NOT stopped: the hand tool's pan and the pointer tool's
@@ -82,7 +86,8 @@ function _populateLinkOverlay(page_id, st) {
       if (d && (Math.abs(e.clientX - d.x) > _LINK_DRAG_SLOP ||
                 Math.abs(e.clientY - d.y) > _LINK_DRAG_SLOP)) return;   // that was a drag
       e.preventDefault(); e.stopPropagation();
-      openDocumentLink(page_id, link.idx);
+      if (link.dest) goToPage(allPages.findIndex(p => p.id === link.dest));
+      else openDocumentLink(page_id, link.idx);
     });
     ov.appendChild(el);
   });
@@ -236,7 +241,15 @@ function _onFFChange(e) {
   // Update local cache so the value persists across zoom redraws
   for (const fields of Object.values(_allFormFields)) {
     const f = fields.find(f => f.id === fid);
-    if (f) { f.value = val; break; }
+    if (!f) continue;
+    f.value = val;
+    // The browser lets go of the other buttons of the group; so must the cache.
+    if (f.type === 'radio' && val === 'on') {
+      Object.values(_allFormFields).forEach(l => l.forEach(o => {
+        if (o !== f && o.type === 'radio' && o.name === f.name) o.value = 'off';
+      }));
+    }
+    break;
   }
   clearTimeout(_ffSaveTimer);
   _ffSaveTimer = setTimeout(_flushFF, 800);

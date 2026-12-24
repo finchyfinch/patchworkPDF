@@ -77,9 +77,16 @@ def test_every_shortcut_and_palette_command_has_a_translation():
     assert len(texts) > 50
     assert not [t for t in sorted(texts) if 'cmd.' + _slug(t) not in EN]
     tools = shared[shared.index('const _PANEL_TOOLS = ['):]
-    tools = re.findall(r"\['(\w+)',\s*'[^']+',\s*'([\w.]+)'\]", tools[:tools.index('\n];')])
+    tools = re.findall(r"\['(\w+)',\s*'[^']+',\s*'([\w.]+)',\s*'[A-Z]?'\]", tools[:tools.index('\n];')])
     assert {t for t, _ in tools} == set(re.findall(r'id="at-tool-(\w+)"', HTML))
     assert all(k in EN for _, k in tools)
+
+
+def test_every_tool_key_is_used_once():
+    shared = JS['shared.js']
+    tools = shared[shared.index('const _PANEL_TOOLS = ['):]
+    keys = re.findall(r"'([A-Z])'\]", tools[:tools.index('\n];')]) + ['V', 'H']
+    assert len(keys) > 15 and len(keys) == len(set(keys))
 
 
 def test_every_key_used_in_scripts_exists():
@@ -99,7 +106,7 @@ def test_the_server_sends_progress_as_keys_the_page_can_word():
     calls = re.findall(r"set_progress\(((?:[^()]|\([^()]*\))*)\)", src)
     assert len(calls) >= 9
     for args in calls:
-        assert not re.search(r'f"|f\'|…', args), args
+        assert not re.search(r'\bf"|\bf\'|…', args), args
     keys = set(re.findall(r"'(progress\.\w+)'", src))
     assert len(keys) >= 12
     for lang in ('en', 'de', 'fr', 'es', 'it'):

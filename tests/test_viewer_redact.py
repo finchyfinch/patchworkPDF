@@ -166,27 +166,18 @@ def test_redaction_covers_the_target_on_rotated_pages(client):
             entry.sessions.pop(f'redact-rot{rot}', None)
 
 
-# ── the refusal ─────────────────────────────────────────────────────────────
-
-def test_cropped_and_rotated_is_refused_not_attempted(client):
-    """apply_edits cannot place content on this geometry, so a redaction would
-    land somewhere else and cover nothing.  Refuse — and leave the page exactly
-    as it was, because a half-applied redaction is worse than none."""
+def test_redaction_covers_the_target_on_cropped_and_rotated_pages(client):
     for rot in (90, 180, 270):
         sid = _session(_page(cropped=True, rotate=rot), f'redact-cr{rot}')
         try:
-            before = _bytes(sid)
-            r = _redact(client, sid, _marker_display_rect(before))
-            assert r.status_code == 400, f'/Rotate {rot}: expected a refusal'
-            body = r.get_json() or {}
-            assert body.get('error_key') == 'err.cropped_and_rotated', body
-            assert _bytes(sid) == before, \
-                f'/Rotate {rot}: the page was modified despite the refusal'
-            assert not entry.sessions[sid].get('annot_undo'), \
-                f'/Rotate {rot}: a refusal must not spend an undo slot'
+            r = _redact(client, sid, _marker_display_rect(_bytes(sid)))
+            assert r.status_code == 200, f'/Rotate {rot}: {r.get_data(as_text=True)}'
+            assert _marker_gone(sid), f'/Rotate {rot}: marker still readable'
         finally:
             entry.sessions.pop(f'redact-cr{rot}', None)
 
+
+# ── the refusal ─────────────────────────────────────────────────────────────
 
 def test_a_negligible_rect_is_rejected(client):
     sid = _session(_page())

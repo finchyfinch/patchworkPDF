@@ -89,11 +89,12 @@ test('page tools show none of the shared rows', async () => {
 test('a highlight has a colour but no weight or dash style', async () => {
   const h = await viewer();
   h.run("selectAnnotTool('highlight')");
-  assert(shown(h, 'at-line-props'));
-  assert(!shown(h, 'at-line-weight-fld'), 'weight means nothing for a highlight');
-  assert(!shown(h, 'at-line-style-fld'), 'nor does dash style');
+  assert(shown(h, 'at-hl-props'));
+  assert(!shown(h, 'at-line-props'), 'weight and dash mean nothing for a highlight');
+  h.run("selectAnnotTool('pen')");
+  assert(!shown(h, 'at-line-style-fld'), 'a pen has no dash style');
   h.run("selectAnnotTool('line')");
-  assert(shown(h, 'at-line-weight-fld') && shown(h, 'at-line-style-fld'),
+  assert(!shown(h, 'at-hl-props') && shown(h, 'at-line-props') && shown(h, 'at-line-style-fld'),
          'switching away must bring them back');
   h.dispose();
 });

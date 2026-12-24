@@ -366,7 +366,8 @@ function _api(url, body, docs) {
              undo_count: 1, redo_count: 0 };
   }
   if (url.startsWith('/api/viewer/redact')) {
-    return { success: true, thumbnail: '', undo_count: 1, redo_count: 0 };
+    return { success: true, thumbnail: '', undo_count: 1, redo_count: 0,
+             pages: [{ id: body.page_id, thumbnail: 'r', count: 1 }], notes: 0, flattened: 0 };
   }
   // Order matters: watermark_all is the more specific prefix.
   if (url.startsWith('/api/viewer/watermark_all')) {

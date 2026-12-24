@@ -270,6 +270,11 @@ function fileMenuAction(kind) {
     case 'save-as': _cmdSave(true);         break;
     case 'print': printDocument();          break;
     case 'watermark-all': wmViewerApplyAll(); break;
+    case 'searchable': makeSearchable();    break;
+    case 'flatten': flattenDocument();      break;
+    case 'extract': _curPanel() === 'panel-layout'
+      ? _exOpen(sessionId, pages, pages.map((p, i) => selectedIds.has(p.id) ? i : -1).filter(i => i >= 0))
+      : extractPages(); break;
     case 'close': if (_tabs.length > 1) _closeTab(_activeTabIdx); break;
   }
 }

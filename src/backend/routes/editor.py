@@ -31,9 +31,10 @@ from flask import request, jsonify
 from pdf.edit_fonts import (_NativeFont, _cap_ratio, _ensure_font, _fit_to_available,
                             _rl_to_basefont, _safe_pdf_str, _safe_rl_font,
                             _same_line_neighbour_x)
-from pdf.content_edit import (_burn_redactions_into_images, _ensure_extgstate,
+from pdf import erase as _erase
+from pdf.content_edit import (_ensure_extgstate,
                               _get_injection_ctm, _invert_matrix,
-                              _scrub_injections_at_positions, _scrub_text_under_redactions)
+                              _scrub_injections_at_positions)
 from pdf.edit_items import _drop_ocr_under_native
 
 logger = logging.getLogger(__name__)
@@ -1751,11 +1752,6 @@ def apply_edits(pdf_bytes, edits, page_w, page_h, img_counter=0, covered_text_bb
     """
 
 
-    reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
-    writer = pypdf.PdfWriter()
-    writer.append(reader)
-    page = writer.pages[0]
-
     deleted_ids  = set(edits.get('deleted_ids', []))
     moved_map    = {m['id']: m for m in edits.get('moved', [])}
     text_changed = {t['id']: t for t in edits.get('text_changed', [])}
@@ -1853,7 +1849,7 @@ def apply_edits(pdf_bytes, edits, page_w, page_h, img_counter=0, covered_text_bb
     # Detect the CTM that will be active when our appended content runs.
     # Only depth-0 cm operators persist to end of stream — those inside
     # q/Q pairs are undone by Q and don't affect our appended content.
-    inject_ctm = _get_injection_ctm(reader.pages[0])
+    inject_ctm = _get_injection_ctm(_ae_page)
     inv_ctm    = _invert_matrix(*inject_ctm) if inject_ctm else None
     if inv_ctm:
         ctm_op = ('%.6f %.6f %.6f %.6f %.6f %.6f cm' % inv_ctm).encode()
@@ -1867,27 +1863,19 @@ def apply_edits(pdf_bytes, edits, page_w, page_h, img_counter=0, covered_text_bb
         lines.append(ctm_op)  # Inverse of injection CTM → puts us in raw content stream space
         # display_to_raw() then converts JS display coords → raw space
 
-    # 0. Redaction boxes — solid black, drawn first so they permanently cover
-    #    original page content before any other markup is applied on top.
-    redact_boxes = edits.get('redacts', [])
-    _raw_redact_rects = []   # collected for native-text stream scrubbing below
-    for rb in redact_boxes:
+    # 0. Redaction boxes: taken out and painted black before anything else.
+    _redact_rects = []
+    for rb in edits.get('redacts', []):
         rx1, ry1 = display_to_raw(float(rb.get('x', 0)),  float(rb.get('y', 0)))
         rx2, ry2 = display_to_raw(float(rb.get('x2', 0)), float(rb.get('y2', 0)))
-        rlx1, rly1 = min(rx1, rx2), min(ry1, ry2)
-        rw,   rh   = abs(rx2 - rx1), abs(ry2 - ry1)
-        _raw_redact_rects.append((rlx1, rly1, rlx1 + rw, rly1 + rh))
-        lines.append(b'q')
-        lines.append(b'0 0 0 rg')   # black fill
-        lines.append(b'0 0 0 RG')   # black stroke
-        lines.append(('%.3f %.3f %.3f %.3f re' % (rlx1, rly1, rw, rh)).encode())
-        lines.append(b'f')
-        lines.append(b'Q')
+        _redact_rects.append((rx1, ry1, rx2, ry2))
+    if _redact_rects:
+        pdf_bytes = _erase.redact(pdf_bytes, _redact_rects).pdf
 
-    # 1. Cover original text.
-    # For native text: white rect erases it cleanly.
-    # For OCR text: sample the background colour from beside the word
-    # in the rendered page image, use that colour for the cover rect.
+    # 1. Take the original words out.
+    # Native text: the letters are removed, and nothing is painted over them.
+    # OCR text: the picture's own pixels are painted in the background colour
+    # sampled beside the word, and a rectangle of that colour goes on top.
 
     # Render page to image for background colour sampling.
     # Used for ALL text types — native and OCR alike.
@@ -1998,9 +1986,49 @@ def apply_edits(pdf_bytes, edits, page_w, page_h, img_counter=0, covered_text_bb
 
         return bg_color, fg_color
 
+    def _letters_box(orig):
+        """Where a native run's letters stand, in raw space: along the run its own
+        width, across it the band every letter's body is in (a full stop or a dash
+        is far smaller than its letter)."""
+        d = orig.get('_disp') or orig
+        base = float(d.get('baseline_y', d['y']))
+        em = float(orig.get('font_size') or float(orig.get('size') or 8) * 1.35)
+        x1, x2 = float(d['x']), float(d.get('x2', d['x']))
+        y1 = min(float(d['y']), base)
+        y2 = max(float(d.get('y2', d['y'])), base + .6 * em)
+        if orig.get('_disp'):
+            (x1, y1), (x2, y2) = display_to_raw(x1, y1), display_to_raw(x2, y2)
+        return min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)
+
+    _native = [o for o in (orig_map.get(i) for i in redact_ids)
+               if o and o.get('type') == 'text' and not o.get('ocr')
+               and o.get('x') is not None]
+    _boxes = [_letters_box(o) for o in _native]
+    # A row merge names its whole footprint, for native text and scans alike.
+    _merge_native, _merge_ocr = [], []
+    for _m in markup_items:
+        _cr = _m.get('_coverRect')
+        if not _cr:
+            continue
+        _r = [float(_cr.get(k, 0)) for k in ('x1', 'y1', 'x2', 'y2')]
+        if _ae_rotate:
+            _r = [*display_to_raw(_r[0], _r[1]), *display_to_raw(_r[2], _r[3])]
+        _r = (min(_r[0], _r[2]), min(_r[1], _r[3]), max(_r[0], _r[2]), max(_r[1], _r[3]))
+        # Default True (older OCR merges have no _srcOcr key).
+        (_merge_ocr if _m.get('_srcOcr', True) else _merge_native).append(_r)
+    if _boxes or _merge_native:
+        _gone = _erase.erase(pdf_bytes, _boxes + _merge_native)
+        pdf_bytes = _gone.pdf
+        for _o, _b in zip(_native, _boxes):
+            _o['_erased'] = not _gone.left or not _erase.readable_under(pdf_bytes, [_b])
+            if not _o['_erased']:
+                logger.warning('[erase] "%s" could not be taken out; covering it',
+                               _o.get('text', '')[:24])
+
+    _painted, _paint = [], []
     for eid in redact_ids:
         orig = orig_map.get(eid)
-        if not orig or orig.get('type') != 'text':
+        if not orig or orig.get('type') != 'text' or orig.get('_erased'):
             continue
 
         x1 = float(orig['x'])
@@ -2022,6 +2050,10 @@ def apply_edits(pdf_bytes, edits, page_w, page_h, img_counter=0, covered_text_bb
                      f"fg=({fr:.3f},{fg:.3f},{fb:.3f}) "
                      f"sampled_color={orig.get('_sampled_color','n/a')}")
 
+        if orig.get('ocr'):
+            _painted.append((x1 - pad_x, y1 - pad_y, x2 + pad_x, y2 + pad_y))
+            _paint.append((cr, cg, cb))
+
         # Draw cover rect in background colour
         lines.append(('%.3f %.3f %.3f rg %.3f %.3f %.3f RG' %
                       (cr,cg,cb,cr,cg,cb)).encode())
@@ -2029,33 +2061,25 @@ def apply_edits(pdf_bytes, edits, page_w, page_h, img_counter=0, covered_text_bb
             x1-pad_x, y1-pad_y, (x2-x1)+pad_x*2, (y2-y1)+pad_y*2
         )).encode())
 
-    # 1b. Row-merge footprint (_coverRect) handling. Two cases:
-    #   OCR merge   → paint a sampled-background raster fill over the WHOLE
-    #                 footprint. Re-extracting the scan can re-segment words
-    #                 differently, leaving uncaptured ink (e.g. a "Gr" fragment
-    #                 OCR never read) exposed between per-word patches; one region
-    #                 fill wipes everything the merged text replaces.
-    #   native merge → the originals are real vector text, so SCRUB them out of
-    #                 the content stream (collected here, removed below) — no
-    #                 raster patch, which also avoids a flat fill on coloured bg.
-    # (_coverRect comes from text-item coords — raw page space, used directly.)
-    _merge_scrub_rects = []
-    for _m in markup_items:
-        _cr = _m.get('_coverRect')
-        if not _cr:
-            continue
-        _cx1 = float(_cr.get('x1', 0)); _cy1 = float(_cr.get('y1', 0))
-        _cx2 = float(_cr.get('x2', 0)); _cy2 = float(_cr.get('y2', 0))
-        _rlx, _rly = min(_cx1, _cx2), min(_cy1, _cy2)
-        _rw,  _rh  = abs(_cx2 - _cx1), abs(_cy2 - _cy1)
-        # Default True (older OCR merges have no _srcOcr key).
-        if _m.get('_srcOcr', True):
-            (_mcr, _mcg, _mcb), _ = _sample_bg_and_fg(_rlx, _rly, _rlx + _rw, _rly + _rh)
-            lines.append(('%.3f %.3f %.3f rg %.3f %.3f %.3f RG' %
-                          (_mcr, _mcg, _mcb, _mcr, _mcg, _mcb)).encode())
-            lines.append(('%.3f %.3f %.3f %.3f re f' % (_rlx, _rly, _rw, _rh)).encode())
-        else:
-            _merge_scrub_rects.append((_rlx, _rly, _rlx + _rw, _rly + _rh))
+    # 1b. A row merge on a scan: one fill over the WHOLE footprint.  Reading the
+    # scan again can split its words differently, leaving ink nobody captured
+    # (a "Gr" OCR never read) between per-word patches.
+    for _r in _merge_ocr:
+        (_mcr, _mcg, _mcb), _ = _sample_bg_and_fg(*_r)
+        _painted.append(_r)
+        _paint.append((_mcr, _mcg, _mcb))
+        lines.append(('%.3f %.3f %.3f rg %.3f %.3f %.3f RG' %
+                      (_mcr, _mcg, _mcb, _mcr, _mcg, _mcb)).encode())
+        lines.append(('%.3f %.3f %.3f %.3f re f' % (
+            _r[0], _r[1], _r[2] - _r[0], _r[3] - _r[1])).encode())
+    if _painted:
+        pdf_bytes = _erase.erase(pdf_bytes, _painted, text=False,
+                                 colour=_paint, shapes=True).pdf
+
+    reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
+    writer = pypdf.PdfWriter()
+    writer.append(reader)
+    page = writer.pages[0]
 
     # Reset colour state after all cover rects
     lines.append(b'1 1 1 rg 1 1 1 RG')
@@ -2672,25 +2696,6 @@ def apply_edits(pdf_bytes, edits, page_w, page_h, img_counter=0, covered_text_bb
     if _target_xys:
         existing = _scrub_injections_at_positions(existing, _target_xys)
 
-    # For native text PDFs with redactions: remove text operators from the existing
-    # content stream that fall under any redaction box.  Scanned/OCR PDFs don't need
-    # this — their text was injected by us and simply won't be re-injected for
-    # redacted areas.  The black rectangle drawn in new_ops provides the visual cover;
-    # this scrub ensures the underlying text is gone from the stream too.
-    if _raw_redact_rects:
-        existing = _scrub_text_under_redactions(
-            existing, _raw_redact_rects, ctm=inject_ctm
-        )
-
-    # Native row-merge: scrub the original vector text under each merged-row
-    # footprint so it's gone from the stream (the merged run is injected fresh in
-    # new_ops). Both old and new are native here, so we can't tell them apart on
-    # re-extraction — removing the originals is what keeps it clean and editable.
-    if _merge_scrub_rects:
-        existing = _scrub_text_under_redactions(
-            existing, _merge_scrub_rects, ctm=inject_ctm
-        )
-
     new_stream = DecodedStreamObject()
     new_stream.set_data(existing + b'\n' + new_ops)
     page[NameObject('/Contents')] = writer._add_object(new_stream)
@@ -2719,17 +2724,6 @@ def apply_edits(pdf_bytes, edits, page_w, page_h, img_counter=0, covered_text_bb
     out = io.BytesIO()
     writer.write(out)
     result_bytes = out.getvalue()
-
-    # True redaction: after scrubbing native vector text (above) and drawing the
-    # black cover rectangles (in new_ops), also destroy the pixels under each
-    # redaction box inside any image XObject — otherwise a scanned page or photo
-    # remains fully recoverable beneath the cover.  Only runs when redactions
-    # exist; never lets a failure abort the user's edit.
-    if _raw_redact_rects:
-        try:
-            result_bytes = _burn_redactions_into_images(result_bytes, _raw_redact_rects)
-        except Exception as _burn_exc:
-            logger.error(f"[REDACT] image burn pass failed: {_burn_exc}")
 
     return result_bytes, _emit_inject_ids
 
@@ -2772,6 +2766,7 @@ def register_editor_routes(app, sessions, inject_token=None):
                     '/api/viewer/edit_text', '/api/viewer/edit_block',
                     '/api/viewer/add_text', '/api/viewer/redact',
                     '/api/viewer/watermark', '/api/viewer/crop',
+                    '/api/viewer/make_searchable', '/api/viewer/flatten',
                     '/api/header_footer')
 
     @app.before_request

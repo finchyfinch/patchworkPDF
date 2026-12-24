@@ -45,10 +45,10 @@ copy — keep it updated when project-wide facts change.
 - `src\frontend\` — `viewer.html` (the single SPA shell since v2.00; there is
   no `editor.html`), `css\`, `js\`. In `js\`: `layout.js` the page/word layout
   model, `shared.js` common helpers, and the viewer.
-- **The viewer is one program in ten files (`js\viewer-*.js`, v3.7).** They are
+- **The viewer is one program in twelve files (`js\viewer-*.js`, v3.7).** They are
   classic scripts sharing one top-level scope, loaded in the order of
   `VIEWER_SCRIPTS` in entry.py: tabs, pages, files, comments, annotations,
-  print, select, forms, page-tools, boot. Function hoisting stops at the file,
+  print, select, forms, page-tools, fill, document, boot. Function hoisting stops at the file,
   so code that runs WHILE loading may only call earlier files; start-up work
   belongs in `viewer-boot.js`. A new file goes in viewer.html and
   `VIEWER_SCRIPTS` (setup.py and the test harness pick it up);
@@ -58,9 +58,11 @@ copy — keep it updated when project-wide facts change.
   is opened; `save_pdf` assembling and encrypting; `convert` Office/images;
   `doc_info`; `page_geometry`; `page_render`; `page_text`; `page_search`;
   `annot_read`, `annot_appearance`; `auto_bookmarks`; `undo_history`; and for
-  `apply_edits`: `edit_fonts`, `edit_items`, `content_edit`. Routes:
+  `apply_edits`: `edit_fonts`, `edit_items`, `content_edit`; `erase` and
+  `page_rewrite` (taking content out), `searchable`, `page_links`, `flatten`,
+  `measure`. Routes:
   `documents` (open, save, compress), `viewer` plus `viewer_annotations`,
-  `viewer_bookmarks`, `viewer_page_tools`, `viewer_forms`. Tests must patch a
+  `viewer_bookmarks`, `viewer_page_tools`, `viewer_forms`, `viewer_document_tools`. Tests must patch a
   name in the module that USES it.
 - `routes\editor.py` has no Editor behind it any more: it is the extraction /
   OCR / `apply_edits` library the viewer's page tools call, plus the lazy
@@ -344,19 +346,22 @@ object. See `docs/EDITOR_VIEWER_MERGE_PLAN.md` for the whole programme.
   CropBox origin on an unrotated page and nothing on a rotated one, because
   `_editor_display_orientation` moves the editor's own origin to the display
   frame there. Reproduce that decision; don't re-derive it.
-- **A page that is cropped AND rotated is refused** (`_page_tool_refusal`).
+- **A page that is cropped AND rotated is refused** (`_page_tool_refusal`) by the
+  tools that go through `apply_edits` (Redact no longer does, and works there).
   `apply_edits` cannot place content on it — measured up to 100px out — and for
   redaction that is a *security* failure, not a cosmetic one: the box lands
   elsewhere, nothing is covered, and the operation reports success while the
   text stays readable. The viewer's own annotation path handles that geometry
   correctly, so this is specifically about what `apply_edits` can be trusted
   with. A refusal must leave the page byte-identical.
-- **Redaction destroys rather than covers**: `apply_edits` scrubs the native
-  text and `_burn_redactions_into_images` destroys the pixels inside any image
-  XObject. Verified end to end — redacting a word removes it from
-  `/api/viewer/page_text` while the rest of the page survives, and Undo brings
-  it back. The panel says so, because "Undo works until you save" is the part
-  users need to know.
+- **Redaction takes content out, it does not cover it** (`pdf/erase.py`, v3.7).
+  It works on single LETTERS, follows form XObjects, erases image pixels, drops
+  comments, links and fields under the box, then reads the result's text layer
+  back; if any is left it tries again, then turns the page into a picture. Up to v3.6 whole text runs were judged by
+  where they start, so words stayed readable under the box. `page_rewrite` also
+  updates what the session keeps beside the page (OCR source, fields, shared
+  pictures): anything new that keeps a copy of page content must be added there.
+  Edit text, Delete and Crop's "Remove what is cut off" use the same module.
 - Client side the DRAG tools share `_pageToolDrag*` (one drag, per-tool
   `commit`), never the draft/`commitDraft` machinery — there is no annotation
   object to commit — and still go through `_queueAnnotOp` like every other
@@ -369,7 +374,8 @@ object. See `docs/EDITOR_VIEWER_MERGE_PLAN.md` for the whole programme.
   shape onto it. It previews live over the page in view (an SVG overlay the
   viewer keeps a direct reference to in `_wmPreviewEl`) and a button stamps it.
   Its settings are clamped server-side because they reach a content stream.
-- **All-pages watermarking is a File-menu command, not a panel tool.** N pages
+- **All-pages watermarking is the "Every page…" button in the Watermark panel**
+  (v3.7; a File-menu command before). N pages
   means N byte snapshots against a 30-entry / 64 MB history, so "undo" would
   half-revert a long document — worse than none. `/api/viewer/watermark_all` is
   therefore outside the undo stack, and **clears it**: leaving earlier entries
@@ -405,7 +411,7 @@ object. See `docs/EDITOR_VIEWER_MERGE_PLAN.md` for the whole programme.
     contract its own docstring states. Now reads the CropBox.
 - **Add text is not the annotation Text tool, and the difference matters.**
   `at-tool-text` writes a FreeText annotation — an object on top of the page
-  that can be selected and deleted. `at-tool-pagetext` ("Add text") writes into
+  that can be selected and deleted. `at-tool-pagetext` ("Type on page"; the annotation is "Text box") writes into
   the page CONTENT via `apply_edits`'s `markup` key: afterwards the words are
   indistinguishable from the document's own and cannot be selected. Keep them
   named and grouped apart; two tools called "Text" in a 260px panel was flagged
@@ -426,7 +432,8 @@ object. See `docs/EDITOR_VIEWER_MERGE_PLAN.md` for the whole programme.
 
 - **Three tabs, split by what a tool does to the document**: Comment (objects
   on top of the page — listed, removable), Edit (changes the document itself;
-  Undo until you save — plus Image), Fill & Sign (Field, Sign). The comments
+  Undo until you CLOSE it, saving keeps the history), Fill & Sign (Field, Sign,
+  Tick, Cross, Date). The comments
   list sits under the Comment tools, and shows on that tab only.
   - **A tool's tab is recorded twice** — where its button sits
     (`#rp-group-<tab>` in viewer.html) and `_TOOL_TAB` in viewer-*.js —
@@ -652,11 +659,9 @@ object. See `docs/EDITOR_VIEWER_MERGE_PLAN.md` for the whole programme.
   The editor stages edits and bakes them at Apply; the viewer does not, so there
   is one undo system rather than two. The cost is that a rewrite invalidates
   every element id, so a successful edit RELOADS the element model.
-- **Editing text does not remove it.** `apply_edits` paints a
-  background-coloured rectangle over the original glyphs and injects the
-  replacement on top; the old words stay in the content stream.
-  `covered_text_bboxes` on the page record is what stops them being offered for
-  editing again.
+- **Editing text removes the old words** (v3.7, `pdf/erase.py`); `apply_edits`
+  still paints the cover and injects the replacement. `covered_text_bboxes` on the
+  page record keeps an OCR'd original from being offered again.
   - **So the undo snapshot has to carry that list.** Undo restores the
     *uncovered* original bytes, and without its metadata the restored text stays
     filtered out — visible on the page and impossible to edit ever again. Undo
@@ -1006,8 +1011,8 @@ object. See `docs/EDITOR_VIEWER_MERGE_PLAN.md` for the whole programme.
 
 - **A /Link annotation with a /URI action is clickable in the viewer** — a
   `.pdf-link-hit` div per link in a `page-link-overlay`, hover-only styling, and
-  a click that hands the URL to the OS browser. `/GoTo` and bare `/Dest` links
-  are internal jumps and deliberately get no hit area.
+  a click that hands the URL to the OS browser. Links inside the document
+  (`all_links`, by `/PWDest` page id) jump to their page (v3.7).
 - **The page sends a link INDEX, never a URL.** `/api/viewer/open_link` re-reads
   the destination from the open document (`_get_links`, the same function and
   the same ordering the page was given), so the only thing the route can be made
@@ -1185,6 +1190,37 @@ object. See `docs/EDITOR_VIEWER_MERGE_PLAN.md` for the whole programme.
   files still open and are upgraded on the next save.
 - Guarded by `tests/test_search_index.py`, `tests/js/viewer_search.test.mjs` and
   `tests/test_launch_document_native_safety.py`.
+
+## Tools added in v3.7
+
+- **A new tool needs**: a button in `#rp-group-<tab>`, `_TOOL_TAB`
+  (viewer-pages.js), `_TOOL_IDS` (and `_PAGE_TOOL_IDS` for page tools),
+  `_STYLE_ROWS` or `_TOOL_PANELS`, `_PANEL_TOOLS` (shared.js, with its shortcut
+  key), and `toast.arm_*` in five languages.
+- **Fill marks are ordinary annotations that are not comments**: `/PWKind`
+  Tick / Cross (`/Ink`) and Date (FreeText), sent as `fill_mark`. They are not
+  listed, and lifting one gives its own tool back (viewer-fill.js).
+- **Signatures**: typed, drawn or a picture, always placed as a PNG stamp with no
+  `/Name`. Kept ones live in the user data dir (`services/signatures.py`, five).
+- **Measure** writes a `/Line` or `/Polygon` with `/PWMeasure [ratio unit]`. The
+  number is worded in two places that must agree: `pdf/measure.py` and
+  `_measureLabel`; `tests/test_measure.py` and `viewer_fill_tools.test.mjs` pin
+  the same cases.
+- **Find and redact** (`/api/viewer/redact_matches`): `count_only` first, then one
+  undo step for the whole document.
+- **Make searchable** adds an invisible text layer between `% pw_ocr` and
+  `% pw_ocr_end`. Everything that extracts text for EDITING strips it first
+  (`searchable.without_layer`), or a scan stops being treated as one.
+- **Flatten** draws field values itself (Save leaves that to the reader), and
+  leaves links and sticky notes alone.
+- **Links**: `/api/viewer/set_link` names a link by `/Annots` position AND what it
+  points at (`expect`), so a stale number changes nothing.
+- **Duplicate page** renames the copy's form fields, inside the page bytes too.
+- **A page's number is its place in the document** (`_pageNo`), never `page_num`,
+  which is its number in the file it came from.
+- Guarded by `tests/test_erase.py`, `tests/test_document_tools.py`,
+  `tests/test_form_field_editing.py`, `tests/test_measure.py` and
+  `tests/js/viewer_{tools_v37,fill_tools,document_tools}.test.mjs`.
 
 ## Compress and the Save size (v3.6 rework)
 

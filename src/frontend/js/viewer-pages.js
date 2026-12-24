@@ -113,12 +113,12 @@ function toggleRightPanel() {
 const _RIGHT_MODES = ['comment', 'edit', 'sign'];
 const _TOOL_TAB = {
   sticky: 'comment', text: 'comment', callout: 'comment', stamp: 'comment',
-  highlight: 'comment',
+  highlight: 'comment', underline: 'comment', strikeout: 'comment', squiggly: 'comment',
   rect: 'comment', ellipse: 'comment', line: 'comment', polygon: 'comment',
-  pen: 'comment',
+  pen: 'comment', measure: 'comment',
   edittext: 'edit', pagetext: 'edit', image: 'edit', redact: 'edit',
-  watermark: 'edit', crop: 'edit',
-  formfield: 'sign', signature: 'sign',
+  watermark: 'edit', crop: 'edit', link: 'edit',
+  formfield: 'sign', signature: 'sign', tick: 'sign', cross: 'sign', date: 'sign',
 };
 function _tabForTool(tool) { return _TOOL_TAB[tool] || 'comment'; }
 
@@ -213,6 +213,10 @@ async function loadPageList() {
 // The viewer's rail does NOT reorder pages (Layout does), so the browser's own
 // image drag is switched off: dragging a thumbnail used to pull a ghost image
 // across the window, which read as a reorder feature that was broken (v3.4).
+// The number a page goes by everywhere: its place in the document, as in the
+// toolbar, Print and page ranges.  (page_num is its number in the file it came from.)
+function _pageNo(p) { return allPages.indexOf(p) + 1; }
+
 function renderThumbList() {
   const list = document.getElementById('thumb-list');
   if (!list) return;
@@ -227,10 +231,10 @@ function renderThumbList() {
          id="thumb-${p.id}" onclick="goToPage(${i})"
          draggable="false" ondragstart="return false"
          oncontextmenu="showPageCtx(event, '${p.id}')">
-      <img src="data:image/png;base64,${p.thumbnail}" alt="Page ${p.page_num}"
+      <img src="data:image/png;base64,${p.thumbnail}" alt="Page ${i + 1}"
            draggable="false"
            loading="lazy"${_thumbBoxStyle(p)} onload="this.style.aspectRatio=''">
-      <div class="thumb-label" data-n="${p.page_num}">${window.t('ui.page_abbr', {n: p.page_num})}</div>
+      <div class="thumb-label" data-n="${i + 1}">${window.t('ui.page_abbr', {n: i + 1})}</div>
     </div>
   `).join('');
   _setThumbScroll(list, want);

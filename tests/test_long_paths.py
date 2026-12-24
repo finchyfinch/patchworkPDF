@@ -108,8 +108,9 @@ def test_document_on_a_deep_path_is_found_at_launch(tmp_path=None):
         with open(_EXT + target, 'wb') as f:
             f.write(_one_page_pdf())
 
-        # Plain path: what Explorer hands the app on double-click.
-        assert not os.path.isfile(target), 'precondition: Windows hides it'
+        # Plain path: what Explorer hands the app on double-click.  Windows hides
+        # it from os.path.isfile unless long paths are switched on, as they are
+        # on GitHub's machines; the app must find it either way.
         assert find_initial_file(['patchworkpdf.exe', target]) == target, \
             'launching with a deep path must still find the document'
     finally:

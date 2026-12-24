@@ -604,7 +604,6 @@ body.left-resizing #left-panel{transition:none}
 /* One line under each group heading saying what its tools DO to the document —
    the difference between the groups is the thing a new user cannot see. */
 .at-section-note{font-size:11px;line-height:1.4;color:var(--text-dim)}
-.at-section-note-warn{color:color-mix(in srgb, var(--danger) 70%, var(--text-dim))}
 /* Live outline while the Field tool is dragging out a new widget. Positioned
    inside .page-block, which is already the coordinate origin for the annotation
    and form overlays. */
@@ -678,6 +677,31 @@ textarea.et-entry-input{resize:none;overflow:hidden;white-space:pre-wrap;
            border-radius:2px;cursor:nwse-resize}
 /* The crop preview shows what will be KEPT, so it is an outline with a clear
    interior rather than a fill — the opposite reading to the redaction box. */
+.at-stack{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.at-stack > .at-field-lbl{white-space:normal;line-height:1.35}
+.at-stack > .at-inp,.at-stack > .at-sel{flex:none;width:100%;box-sizing:border-box}
+.at-num-wide{width:78px} #at-ms-ratio{width:92px}
+.at-sel-unit{flex:0 0 58px}
+.lk-draw-box,.lk-new{position:absolute;border:1.5px dashed var(--accent2);background:rgba(90,160,255,.14);
+                     pointer-events:none;z-index:6;box-sizing:border-box}
+.lk-hit{position:absolute;box-sizing:border-box;border:1px dashed var(--accent2);background:rgba(90,160,255,.10);
+        cursor:pointer;pointer-events:all}
+.lk-hit:hover{background:rgba(90,160,255,.22)}
+.lk-hit.sel{border:2px solid var(--accent2);background:rgba(90,160,255,.22)}
+#at-sig-pad{display:block;width:100%;height:92px;box-sizing:border-box;margin:6px 0;background:#fff;
+            border:1px solid var(--border);border-radius:6px;cursor:crosshair;touch-action:none}
+#at-sig-type,#at-sig-draw{margin-top:6px}
+#at-sig-kept{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.sig-kept{position:relative;flex:0 0 calc(50% - 3px)}
+.sig-kept-use{width:100%;height:40px;padding:3px 16px 3px 5px;background:#fff;border:1px solid var(--border);
+              border-radius:6px;cursor:pointer}
+.sig-kept-use:hover{border-color:var(--accent2)}
+.sig-kept img,#at-sig-preview img{max-width:100%;max-height:100%;object-fit:contain}
+.sig-kept-del{position:absolute;top:1px;right:1px;width:18px;height:18px;padding:0;border:none;background:none;
+              color:#666;font-size:14px;line-height:1;cursor:pointer}
+.sig-kept-del:hover{color:#c72929}
+.cl-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.tm-draw-box{position:absolute;background:rgba(87,196,255,.22);pointer-events:none;z-index:6}
 .cr-draw-box{position:absolute;border:1.5px dashed var(--accent);
              box-shadow:0 0 0 9999px rgba(0,0,0,.38);pointer-events:none;z-index:6}
 .at-note{font-size:11px;line-height:1.45;color:var(--text-dim);
@@ -701,6 +725,7 @@ textarea.et-entry-input{resize:none;overflow:hidden;white-space:pre-wrap;
 .at-tool.active{color:var(--accent);border-color:var(--accent);
                 background:rgba(232,255,87,.12)}
 .at-ctrl-row{display:flex;align-items:center;gap:8px}
+.at-ctrl-row + .at-ctrl-row{margin-top:6px}
 /* Two-row variant: col 1 = row label, col 2 = first field, col 3 = the rest.
    A field with .at-grid-col3 wraps to the next row, left-aligned with col 3
    (used to park Line Style directly under Weight). */
@@ -1833,6 +1858,10 @@ body.theme-light .cp-item.sel .cp-title, body.theme-light .cp-item.sel .cp-sec {
         border-radius:6px;color:var(--text);font-family:inherit;font-size:12px;
         padding:5px 8px;outline:none;transition:border-color .15s}
 .at-inp:focus{border-color:var(--accent)}
+.at-area{resize:vertical;min-height:56px;line-height:1.4}
+.at-row-top{align-items:flex-start}
+.at-row-top > .at-ctrl-lbl{padding-top:6px}
+.at-check.at-check-wrap{white-space:normal;align-items:flex-start;line-height:1.35;margin:6px 0}
 /* Thin separator between the tool column's regions */
 /* Vertical spacing inside show/hide groups (JS may set display:block/flex) */
 .tool-full-btn{width:100%;justify-content:center;margin-top:4px}
@@ -2160,6 +2189,7 @@ textarea:focus-visible,
 /* Insert blank page */
 #insert-blank-modal .dlg{max-width:420px}
 #insert-blank-modal .dlg-title-row{font-weight:700;gap:9px}
+#extract-modal .dlg-title{margin-bottom:6px}
 #insert-blank-modal .dlg-stack{gap:6px;margin-bottom:16px}
 #insert-size-match-lbl{display:flex;align-items:center;gap:12px;padding:10px 14px;border:2px solid var(--accent);
                        border-radius:8px;cursor:pointer;background:rgba(232,255,87,.06)}

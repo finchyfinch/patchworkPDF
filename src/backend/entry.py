@@ -1659,7 +1659,7 @@ def layout_js():
 VIEWER_SCRIPTS = ('viewer-tabs', 'viewer-pages', 'viewer-files',
                   'viewer-comments', 'viewer-annotations', 'viewer-print',
                   'viewer-select', 'viewer-forms', 'viewer-page-tools',
-                  'viewer-boot')
+                  'viewer-fill', 'viewer-document', 'viewer-boot')
 
 
 @app.route('/<any(%s):name>.js' % ', '.join(f'"{n}"' for n in VIEWER_SCRIPTS))

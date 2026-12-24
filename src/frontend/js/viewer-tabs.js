@@ -183,7 +183,7 @@ function _resetViewerState() {
   _bookmarks = [];
   _bmSelected.clear(); _bmAnchorId = null;
   _editableAnnots = {};
-  _allLinks = {};
+  _allLinks = _placedLinks = {};
   // The Pointer's runs belong to the pages being thrown away.
   if (typeof _etInvalidate === 'function') _etInvalidate(null, false);
   if (typeof setLeftMode === 'function') setLeftMode('pages');

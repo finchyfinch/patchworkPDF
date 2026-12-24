@@ -8,6 +8,8 @@ import uuid
 import pypdf as _pypdf
 from flask import jsonify, request
 from bootstrap import recovery as _recovery
+from pdf import measure as _measure
+from pdf import page_links as _page_links
 from pdf.page_geometry import (_display_rect_to_raw, _page_display_frame,
                                _page_rotation_and_raw_dims, _raw_rect_to_display,
                                _xform_pdf_points, _xform_pdf_rect)
@@ -32,6 +34,9 @@ from pdf.undo_history import (_annot_apply, _annot_counts, _annot_history_payloa
 from routes.session_guard import serialised_on_session
 
 logger = logging.getLogger(__name__)
+
+
+_FILL_MARKS = ('Tick', 'Cross', 'Date')
 
 
 def register_viewer_annotations_routes(app, sessions):
@@ -78,19 +83,24 @@ def register_viewer_annotations_routes(app, sessions):
         One call per document, like /api/viewer/all_annotations, rather than one
         per page: the viewer's request budget is already tight enough that a
         fast scroll through a long document is the thing it has to survive (see
-        CLAUDE.md), and links never change while a document is open.
+        CLAUDE.md).  `all_links` adds the jumps inside the document.
         """
         data       = request.json or {}
         session_id = data.get('session_id', '')
         session    = sessions.get(session_id)
         if not session:
             return jsonify({'error': 'Session not found'}), 404
-        result = {}
+        result, placed = {}, {}
         for page_rec in session['pages']:
             links = _get_links(page_rec['pdf_bytes'])
             if links:
                 result[page_rec['id']] = links
-        return jsonify({'links_by_page': result})
+            # Jumps inside the document, and every link's place for the Link tool.
+            if b'/Link' in page_rec['pdf_bytes']:
+                every = _page_links.list_links(page_rec['pdf_bytes'])
+                if every:
+                    placed[page_rec['id']] = every
+        return jsonify({'links_by_page': result, 'all_links': placed})
 
     @app.route('/api/viewer/open_link', methods=['POST'])
     def viewer_open_link():
@@ -731,6 +741,18 @@ def register_viewer_annotations_routes(app, sessions):
 
             else:
                 return jsonify({'error': f'Unsupported subtype: {subtype}'}), 400
+
+            scale = _measure.clean(data.get('measure')) if data.get('measure') else None
+            if scale and subtype in ('Line', 'Polygon'):
+                flat = [float(v) for v in annot['/L' if subtype == 'Line' else '/Vertices']]
+                annot[NameObject('/Rect')] = _carr(_measure.attach(
+                    annot, list(zip(flat[0::2], flat[1::2])), subtype == 'Polygon',
+                    {'border_color': border_color, 'border_width': border_width,
+                     'line_ends': line_ends}, *scale, rotate, writer))
+            # Ticks, crosses and dates fill in a form: page content like a
+            # signature, not review, so the Comments list leaves them out.
+            if data.get('fill_mark') in _FILL_MARKS:
+                annot[NameObject('/PWFill')] = NameObject('/' + data['fill_mark'])
 
             # Review metadata on everything the viewer writes.  A lifted
             # annotation re-commits with its original creation date.

@@ -275,18 +275,24 @@ const _PAGE_TOOL_MIN_PX = 6;   // a drag smaller than this is a click, not an ed
 const _PAGE_TOOL_DRAG = {
   formfield: {
     previewClass: 'ff-draw-box',
-    commit: (page_id, r) => _ffPlace(page_id, {
-      // `|| 'text'` because _ctlVal returns the element's value, which is ''
-      // when the select has no selection — the route rejects an empty type, and
-      // the sensible default is the commonest field.
-      type: _ctlVal('at-ff-type', 'text') || 'text',
+    commit: (page_id, r) => _ffPlace(page_id, Object.assign(_ffNewFromPanel(), {
       x1: r.x1, y1: r.y1, x2: r.x2, y2: r.y2,
-    }),
+    })),
+    click: () => _ffSelect(null),          // a click beside every field lets go
   },
   redact: {
     previewClass: 'rx-draw-box',
     commit: (page_id, r) => _rxApply(page_id, r),
   },
+  link: {
+    previewClass: 'lk-draw-box',
+    commit: (page_id, r) => _lkSelect({ page_id, rect: r }),
+    click: () => _lkSelect(null),
+  },
+  // Underline, strikethrough, squiggly: drag over words, the marks follow the text.
+  underline: { previewClass: 'tm-draw-box', thin: true, commit: (p, r) => _tmMarkWords('Underline', p, r) },
+  strikeout: { previewClass: 'tm-draw-box', thin: true, commit: (p, r) => _tmMarkWords('StrikeOut', p, r) },
+  squiggly:  { previewClass: 'tm-draw-box', thin: true, commit: (p, r) => _tmMarkWords('Squiggly', p, r) },
   crop: {
     previewClass: 'cr-draw-box',
     commit: (page_id, r) => _cropApply(page_id, r),
@@ -337,7 +343,10 @@ function _pageToolDragEnd(e) {
 
   const x1px = Math.min(d.startX, d.curX), x2px = Math.max(d.startX, d.curX);
   const y1px = Math.min(d.startY, d.curY), y2px = Math.max(d.startY, d.curY);
-  if ((x2px - x1px) < _PAGE_TOOL_MIN_PX || (y2px - y1px) < _PAGE_TOOL_MIN_PX) {
+  const w = x2px - x1px, h = y2px - y1px;
+  // `thin`: a stroke along a line of text has no height worth the name.
+  const small = _PAGE_TOOL_DRAG[d.tool].thin ? Math.max(w, h) : Math.min(w, h);
+  if (small < _PAGE_TOOL_MIN_PX) {
     // Too small to be a box.  Most tools ignore it; Add text treats it as the
     // click that opens a one-line entry.
     const click = _PAGE_TOOL_DRAG[d.tool].click;
@@ -372,6 +381,91 @@ let _ffDrag = null;   // {page_id, id, mode, corner, st, bRect, sx, sy, orig, mo
 
 const _FF_HANDLE_PX = 9;   // corner grab size
 const _FF_DRAG_SLOP = 3;   // px before a press counts as a drag
+
+// The panel describes the selected field, or with none selected the next one.
+function _ffSelected() {
+  return _ffSel && (_allFormFields[_ffSel.page_id] || []).find(f => f.id === _ffSel.field_id) || null;
+}
+
+function _ffSelect(page_id, field_id) {
+  _ffSel = page_id ? { page_id, field_id } : null;
+  _ffFillPanel();
+  _ffRefreshOverlays();
+}
+
+function _ffChoicesFromPanel() {
+  return _ctlVal('at-ff-options', '').split('\n').map(s => s.trim()).filter(Boolean);
+}
+
+function _ffNewFromPanel() {
+  // `|| 'text'`: a select with no selection answers '', which the route refuses.
+  const type = _ctlVal('at-ff-type', 'text') || 'text';
+  const field = { type };
+  const sel = _ffSelected();
+  // The name on show is the selected field's: only a radio button may share it.
+  if (!sel || type === 'radio') field.name = _ctlVal('at-ff-name', '').trim();
+  if (!sel) {
+    field.required = !!(document.getElementById('at-ff-required') || {}).checked;
+    if (type === 'dropdown' || type === 'listbox') field.options = _ffChoicesFromPanel();
+  }
+  return field;
+}
+
+function _ffFillPanel() {
+  const set = (id, prop, v) => { const el = document.getElementById(id); if (el) el[prop] = v; };
+  const sel = _ffSelected();
+  if (sel) set('at-ff-type', 'value', sel.type);
+  set('at-ff-name', 'value', sel ? sel.name || '' : '');
+  set('at-ff-options', 'value', sel ? (sel.options || []).join('\n') : '');
+  set('at-ff-choice', 'value', sel ? sel.choice || '' : '');
+  set('at-ff-required', 'checked', !!(sel && sel.required));
+  _ffRefreshRows();
+}
+
+function _ffRefreshRows() {
+  const type = _ctlVal('at-ff-type', 'text') || 'text';
+  const show = (id, on) => { const el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
+  show('at-ff-options-row', type === 'dropdown' || type === 'listbox');
+  show('at-ff-choice-row', type === 'radio' && !!_ffSelected());
+  show('at-ff-radio-hint', type === 'radio');
+  show('at-ff-delete', !!_ffSelected());
+}
+
+// Another type is for the NEXT field: changing the selected one under the user's
+// hand would throw its value away.
+function ffTypeChanged() {
+  const sel = _ffSelected();
+  if (sel && sel.type !== _ctlVal('at-ff-type', 'text')) {
+    const type = _ctlVal('at-ff-type', 'text');
+    _ffSelect(null);
+    const el = document.getElementById('at-ff-type');
+    if (el) el.value = type;
+  }
+  _ffRefreshRows();
+}
+
+function ffPanelChanged() {
+  const sel = _ffSelected();
+  if (!sel) return;
+  const now = { name: _ctlVal('at-ff-name', '').trim(),
+                required: !!(document.getElementById('at-ff-required') || {}).checked };
+  if (sel.type === 'dropdown' || sel.type === 'listbox') now.options = _ffChoicesFromPanel();
+  if (sel.type === 'radio') now.choice = _ctlVal('at-ff-choice', '').trim();
+  const updates = {};
+  Object.keys(now).forEach(k => {
+    const was = k === 'required' ? !!sel[k] : k === 'options' ? sel[k] || [] : sel[k] || '';
+    if (JSON.stringify(was) !== JSON.stringify(now[k])) updates[k] = now[k];
+  });
+  if (!Object.keys(updates).length) return;
+  return _ffUpdate(_ffSel.page_id, _ffSel.field_id, updates);
+}
+
+function ffDeleteSelected() {
+  if (!_ffSel) return;
+  const { page_id, field_id } = _ffSel;
+  _ffSel = null;
+  return _ffDelete(page_id, field_id);
+}
 
 function _ffEditing() { return _activeAnnotTool === 'formfield'; }
 
@@ -417,6 +511,7 @@ function _ffGrab(e, page_id, field, corner) {
 
   const wasSelected = _ffSel && _ffSel.field_id === field.id;
   _ffSel = { page_id, field_id: field.id };
+  if (!wasSelected) _ffFillPanel();
   const bRect = block.getBoundingClientRect();
   _ffDrag = {
     page_id, id: field.id,
@@ -428,7 +523,7 @@ function _ffGrab(e, page_id, field, corner) {
   };
   document.addEventListener('mousemove', _ffDragMove);
   document.addEventListener('mouseup',   _ffDragEnd);
-  if (!wasSelected) _populateFormOverlay(page_id, st);   // draw the handles
+  if (!wasSelected) _ffRefreshOverlays();   // draw the handles, here only
 }
 
 function _ffDragMove(e) {
@@ -483,9 +578,11 @@ function _ffUpdate(page_id, field_id, updates) {
   .then(data => {
     if (data.error) throw apiErr(data);
     if (typeof pwSetDocDirty === 'function') pwSetDocDirty(true);
+    vRefreshHistory(data);
     const list = _allFormFields[page_id] || [];
     const i = list.findIndex(x => x.id === field_id);
     if (i >= 0 && data.field) list[i] = data.field;
+    if (_ffSel && _ffSel.field_id === field_id) _ffFillPanel();
     const st = _pageBlocks.get(page_id);
     if (st?.rendered) _populateFormOverlay(page_id, st);
   })
@@ -505,9 +602,7 @@ function _ffKey(e) {
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' ||
             t.tagName === 'SELECT' || t.isContentEditable)) return;
   e.preventDefault();
-  const { page_id, field_id } = _ffSel;
-  _ffSel = null;
-  _ffDelete(page_id, field_id);
+  ffDeleteSelected();
 }
 
 function _ffPlace(page_id, field) {
@@ -521,10 +616,15 @@ function _ffPlace(page_id, field) {
     if (typeof pwSetDocDirty === 'function') pwSetDocDirty(true);
     // Trust the echoed field rather than what was drawn: the server is the one
     // that decided the name and id, and it round-trips the geometry.
+    vRefreshHistory(data);
     (_allFormFields[page_id] = _allFormFields[page_id] || []).push(data.field);
-    const st = _pageBlocks.get(page_id);
-    if (st?.rendered) _populateFormOverlay(page_id, st);
-    showToast(window.t('toast.field_added'), 'success');
+    _ffSelect(page_id, data.field.id);     // its name and choices come next
+    const list = data.field.type === 'dropdown' || data.field.type === 'listbox';
+    if (list && !(data.field.options || []).length) {
+      const box = document.getElementById('at-ff-options');
+      if (box) box.focus();
+      showToast(window.t('toast.field_needs_choices'), 'info');
+    } else showToast(window.t('toast.field_added'), 'success');
   })
   .catch(err => showToast(err.message || String(err), 'error')));
 }

@@ -1,4 +1,4 @@
-"""Regression test for true image redaction (_burn_redactions_into_images).
+"""Redacting a picture destroys its pixels (pdf/erase.py).
 
 The security promise is that redacting over image content permanently destroys
 the pixels — not just covers them with a black rectangle that can be deleted.
@@ -14,7 +14,7 @@ import _bootstrap  # noqa: F401  (path setup)
 import pikepdf
 from PIL import Image
 
-from pdf.content_edit import _burn_redactions_into_images
+from pdf import erase
 
 
 def _one_image_page():
@@ -47,14 +47,14 @@ def _one_image_page():
 def _image_pixels(pdf_bytes):
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
         xobjs = pdf.pages[0].Resources.XObject
-        obj = xobjs['/Im0']
+        obj, = [x for x in xobjs.values() if x.Subtype == '/Image']
         return pikepdf.PdfImage(obj).as_pil_image().convert('RGB')
 
 
 def test_redaction_blacks_out_only_the_redacted_region():
     original = _one_image_page()
     # Redact the bottom-left quadrant in PDF space (y-up): (0,0)-(50,50).
-    burned = _burn_redactions_into_images(original, [(0.0, 0.0, 50.0, 50.0)])
+    burned = erase.redact(original, [(0.0, 0.0, 50.0, 50.0)]).pdf
     assert burned != original                       # something was rewritten
 
     px = _image_pixels(burned)
@@ -67,7 +67,7 @@ def test_redaction_blacks_out_only_the_redacted_region():
 
 def test_no_redactions_leaves_bytes_unchanged():
     original = _one_image_page()
-    assert _burn_redactions_into_images(original, []) is original
+    assert erase.erase(original, []).pdf is original
 
 
 if __name__ == '__main__':
